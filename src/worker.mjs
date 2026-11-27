@@ -6,7 +6,7 @@ import {GUILD,SLUG,tick,state,api,refreshView,queueRefresh,mergeMember,probeChar
 import {authRoute,WebError,currentUser,requireMember,requireAdmin,requireWrite,readLimitedText,isSiteOrigin} from './auth.mjs';
 import {sessionView,hallView,mutateHall} from './community.mjs';
 import {historyView,maintain} from './progress.mjs';
-import {materialPlan,hydrateOneRecipe} from './materials.mjs';
+import {materialPlan,hydrateOneRecipe,recipeBindings} from './materials.mjs';
 import {recipeCatalogue,refreshRecipeCatalogue} from './recipe-catalogue.mjs';
 import {questView,questProbe} from './quests.mjs';
 import {discordAuth,discordAdmin,discordPreferences,flushDiscord,discordConfig,discordAPI} from './discord.mjs';
@@ -122,6 +122,7 @@ async function handleRequest(request,env) {
       }
       if(url.pathname==='/api/hall')return json(await hallView(request,env));
       if(url.pathname==='/api/recipes')return json(await recipeCatalogue(env));
+      if(url.pathname==='/api/recipe-bindings')return json(await recipeBindings(env,url.searchParams.get('ids')));
       if(url.pathname==='/api/history')return json(await historyView(env,url.searchParams.get('character')));
       const crafterMatch=url.pathname.match(/^\/api\/crafters\/(\d{1,10})$/);if(crafterMatch)return json(await crafterView(request,env,Number(crafterMatch[1])));
       if(url.pathname==='/api/admin/presence-capability'){

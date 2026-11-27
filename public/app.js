@@ -6,7 +6,12 @@ const date=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:'med
 let adminStatus=null,pendingAdminTab=false,pendingAdminView='admin',refreshCSRF='',refreshRequestVersion=0,refreshQueued=false,adminViewVersion=0;
 let members=[],recipes=[],status=null,evidenceLoaded=false,recipeLimit=60,refreshing=false;
 let catalogueRecipes=[],catalogueObservedAt=null;
+const recipeBindingData=new Map();
+let visibleBindingIds=[],recipeBindingBusy=false;
 const recipeSearchText=value=>String(value??'').replace(/[‘’]/g,"'").toLowerCase().trim();
+function itemBindingWarning(binding){
+  return binding?.type==='ON_ACQUIRE'?'<p class="binding-warning"><strong>Bind on pickup</strong><span>The crafted item binds to the crafter when made.</span></p>':'';
+}
 let rosterLinks=[],rosterDisplayGroups=[],groupedRoster=true;
 let openMemberSlug=null,pendingCharacterId=null;
 const expandedPlayers=new Set();
@@ -238,6 +243,7 @@ function deriveRecipes() {
     if(!entry.crafters.some(c=>c.slug===member.slug)) entry.crafters.push({slug:member.slug,name:member.name,stale:!observed(member),at:member.professions_at});
   }
   recipes=[...map.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  for(const recipe of recipes)if(recipe.output?.binding)recipeBindingData.set(recipe.id,recipe.output);
 }
 function updateSummary() {
   const published=Boolean(status.sync?.published);
@@ -407,9 +413,27 @@ function renderRecipes() {
   const query=recipeSearchText($('recipe-search').value),profession=$('recipe-profession').value;
   const list=recipes.filter(r=>(!profession||r.profession===profession)&&(!query||recipeSearchText(`${r.name} ${r.id} ${r.profession} ${r.crafters.map(c=>c.name).join(' ')}`).includes(query)));
   $('recipe-coverage').textContent=catalogueObservedAt?'Blizzard profession catalogue checked '+date(catalogueObservedAt)+'. Crafters are listed when their learned recipe has been observed.':'Showing saved guild recipe observations while the Blizzard profession catalogue is unavailable.';
-  $('recipe-results').innerHTML=list.slice(0,recipeLimit).map(r=>`<article class="panel recipe-card"><span class="eyebrow gold">${escapeHTML(r.profession)}</span><h3>${escapeHTML(r.name)}</h3><p>Recipe #${r.id} · ${r.crafters.length} observed ${r.crafters.length===1?'crafter':'crafters'}</p>${r.crafters.map(c=>`<button class="crafter" data-member="${escapeHTML(c.slug)}" title="Observed ${escapeHTML(date(c.at))}${c.stale?'; last refresh unavailable':''}">${escapeHTML(c.name)}${c.stale?' · stale':''}</button>`).join('')}</article>`).join('');
+  $('recipe-results').innerHTML=list.slice(0,recipeLimit).map(r=>`<article class="panel recipe-card"><span class="eyebrow gold">${escapeHTML(r.profession)}</span><h3>${escapeHTML(r.name)}</h3>${itemBindingWarning(recipeBindingData.get(r.id)?.binding)}${recipeBindingData.get(r.id)?.binding?.type?'':`<p class="subtle">${recipeBindingData.has(r.id)?'Item binding unavailable':'Checking item binding…'}</p>`}<p>Recipe #${r.id} · ${r.crafters.length} observed ${r.crafters.length===1?'crafter':'crafters'}</p>${r.crafters.map(c=>`<button class="crafter" data-member="${escapeHTML(c.slug)}" title="Observed ${escapeHTML(date(c.at))}${c.stale?'; last refresh unavailable':''}">${escapeHTML(c.name)}${c.stale?' · stale':''}</button>`).join('')}</article>`).join('');
   $('recipe-empty').hidden=list.length>0;
   $('more-recipes').hidden=list.length<=recipeLimit;
+  visibleBindingIds=list.slice(0,recipeLimit).map(recipe=>recipe.id);
+  loadVisibleRecipeBindings();
+}
+async function loadVisibleRecipeBindings(){
+  if(recipeBindingBusy||currentView!=='recipes')return;
+  recipeBindingBusy=true;
+  try{
+    while(currentView==='recipes'){
+      const ids=visibleBindingIds.filter(id=>!recipeBindingData.has(id)).slice(0,4);
+      if(!ids.length)break;
+      try{
+        const result=await fetchJSON('/api/recipe-bindings?ids='+ids.join(','));
+        for(const row of result.bindings||[])if(ids.includes(row.id))recipeBindingData.set(row.id,row.output||{});
+      }catch{/* A failed lookup never establishes an item's binding. */}
+      for(const id of ids)if(!recipeBindingData.has(id))recipeBindingData.set(id,{});
+      renderRecipes();
+    }
+  }finally{recipeBindingBusy=false;}
 }
 function renderStatus() {
   if(!adminStatus)return;const status=adminStatus,s=status.sync,r=typeof status.refresh==='object'?status.refresh:{};

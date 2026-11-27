@@ -2,6 +2,7 @@ import {LOCALE} from './config.mjs';
 import {api,state} from './logic.mjs';
 import {WebError,stamp} from './auth.mjs';
 import {recipeCatalogue} from './recipe-catalogue.mjs';
+import {itemBinding} from './item-binding.mjs';
 const epoch=()=>Math.floor(Date.now()/1000);
 export async function knownRecipes(env,includeCatalogue=true){
   const rows=await env.DB.prepare(`SELECT c.data FROM characters c JOIN verified_membership m ON m.character_id=c.id WHERE m.generation=(SELECT published FROM sync WHERE id=1)`).all();
@@ -22,7 +23,17 @@ export function normalizeRecipe(value){
 }
 export async function loadRecipe(env,id,known){
   const cached=await env.DB.prepare('SELECT data,expires FROM recipe_details WHERE id=?').bind(id).first();
-  if(cached&&cached.expires>epoch())return JSON.parse(cached.data);
+  if(cached&&cached.expires>epoch()){
+    const detail=JSON.parse(cached.data);
+    if(Number.isSafeInteger(detail.output?.id)&&detail.output.id>0){
+      const binding=await itemBinding(env,detail.output.id);
+      if(JSON.stringify(binding)!==JSON.stringify(detail.output.binding)){
+        detail.output.binding=binding;
+        await env.DB.prepare('UPDATE recipe_details SET data=? WHERE id=?').bind(JSON.stringify(detail),id).run();
+      }
+    }
+    return detail;
+  }
   const catalogue=known||await knownRecipes(env);if(!catalogue.has(id))throw new WebError('That recipe is not in the Blizzard catalogue or guild observations',404);
   let detail;
   try{
@@ -31,9 +42,22 @@ export async function loadRecipe(env,id,known){
     const previous=cached?JSON.parse(cached.data):null;
     detail=previous?.verified?{...previous,stale:true,message:'Material refresh unavailable; showing previously verified requirements'}:{id,name:catalogue.get(id),verified:false,reagents:[],output:{},observed_at:null,message:'Blizzard did not return verified material requirements'};
   }
+  if(Number.isSafeInteger(detail.output?.id)&&detail.output.id>0)detail.output.binding=await itemBinding(env,detail.output.id);
   await env.DB.prepare('INSERT OR REPLACE INTO recipe_details(id,data,expires) VALUES(?,?,?)')
     .bind(id,JSON.stringify(detail),epoch()+(detail.verified&&!detail.stale?172800:600)).run();
   return detail;
+}
+export async function recipeBindings(env,value){
+  const parts=typeof value==='string'?value.split(','):[];
+  if(!parts.length||parts.length>4||parts.some(id=>!/^\d{1,10}$/.test(id)||Number(id)<1||Number(id)>2147483647))throw new WebError('Choose up to four catalogue recipes');
+  const ids=[...new Set(parts.map(Number))],known=await knownRecipes(env);
+  if(ids.some(id=>!known.has(id)))throw new WebError('Choose recipes from the catalogue',404);
+  const bindings=[];
+  for(const id of ids){
+    const detail=await loadRecipe(env,id,known);
+    bindings.push({id,output:detail.output});
+  }
+  return {bindings};
 }
 export async function hydrateOneRecipe(env){
   const paused=await state(env,'blizzard_cooldown');if(paused>epoch())return {processed:null,paused_until:paused};

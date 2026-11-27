@@ -4,7 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import vm from 'node:vm';
 import {refreshRecipeCatalogue,recipeCatalogue} from '../src/recipe-catalogue.mjs';
-import {knownRecipes,loadRecipe} from '../src/materials.mjs';
+import {knownRecipes,loadRecipe,recipeBindings} from '../src/materials.mjs';
+import {normalizeItemBinding,itemBinding} from '../src/item-binding.mjs';
 import {recipeCrafters} from '../src/crafters.mjs';
 
 const tunic={id:55161,name:"Defender's Leather Tunic"};
@@ -85,6 +86,38 @@ test('a completed staged catalogue can publish after an interrupted final databa
   assert.deepEqual((await recipeCatalogue(env)).recipes,[tunic]);
 });
 
+test('old cached recipes acquire the crafted item binding and reuse it without another provider call',async()=>{
+  const env={DB:database(),BLIZZARD_CLIENT_ID:'binding-fixture',BLIZZARD_CLIENT_SECRET:'fixture'},original=globalThis.fetch;
+  const output={id:252793,name:tunic.name,value:1},recipe={...tunic,output,reagents:[],verified:true};
+  await env.DB.prepare('INSERT INTO state VALUES(?,?)').bind('recipe_catalogue',JSON.stringify({recipes:[tunic]})).run();
+  await env.DB.prepare('INSERT INTO recipe_details VALUES(?,?,?)').bind(tunic.id,JSON.stringify(recipe),Math.floor(Date.now()/1000)+1000).run();
+  const calls=[];
+  globalThis.fetch=async url=>{
+    const path=new URL(url).pathname;calls.push(path);
+    if(path==='/token')return Response.json({access_token:'fixture-token'});
+    assert.equal(path,'/data/wow/item/'+output.id);
+    return Response.json({id:output.id,preview_item:{item:{id:output.id},binding:{type:'ON_ACQUIRE',name:'Binds when picked up'}}});
+  };
+  try{
+    assert.equal((await recipeBindings(env,String(tunic.id))).bindings[0].output.binding.type,'ON_ACQUIRE');
+    assert.equal((await recipeCatalogue(env)).recipes[0].output.binding.type,'ON_ACQUIRE');
+    assert.equal((await loadRecipe(env,tunic.id)).output.binding.status,'verified');
+    assert.equal(calls.filter(path=>path.startsWith('/data/wow/item/')).length,1);
+    await assert.rejects(recipeBindings(env,'1,2,3,4,5'),/four catalogue/);
+    await assert.rejects(recipeBindings(env,'99999'),/from the catalogue/);
+    await env.DB.prepare("UPDATE api_cache SET expires=0 WHERE key LIKE 'item-binding:%'").run();
+    globalThis.fetch=async()=>Response.json({error:'unavailable'},{status:503});
+    const stale=await itemBinding(env,output.id);
+    assert.equal(stale.type,'ON_ACQUIRE');assert.equal(stale.status,'stale');
+  }finally{globalThis.fetch=original;}
+});
+
+test('missing binding and mismatched item previews never establish bind-on-pickup',()=>{
+  assert.equal(normalizeItemBinding({id:1,preview_item:{binding:{type:'ON_EQUIP'}}},1).type,'ON_EQUIP');
+  assert.equal(normalizeItemBinding({id:1},1).status,'unreported');
+  assert.throws(()=>normalizeItemBinding({id:1,preview_item:{item:{id:2},binding:{type:'ON_ACQUIRE'}}},1));
+});
+
 test('the recipe page and craft picker merge catalogue entries and match curly apostrophes',()=>{
   const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
   const elements=new Map();
@@ -94,9 +127,12 @@ test('the recipe page and craft picker merge catalogue entries and match curly a
   };
   const fixture=vm.createContext({document:{getElementById:element,querySelector:()=>element('dialog-close'),querySelectorAll:()=>[],addEventListener(){}},window:{addEventListener(){}},location:{hash:''},history:{replaceState(){}},fixture:tunic});
   vm.runInContext(app.slice(0,app.lastIndexOf('load();setInterval(')),fixture);
-  vm.runInContext(`catalogueRecipes=[{...fixture,profession:'Leatherworking'}];members=[];deriveRecipes();document.getElementById('recipe-search').value="Defender’s Leather Tunic";renderRecipes();`,fixture);
+  vm.runInContext(`catalogueRecipes=[{...fixture,profession:'Leatherworking',output:{binding:{type:'ON_ACQUIRE'}}}];members=[];deriveRecipes();document.getElementById('recipe-search').value="Defender’s Leather Tunic";renderRecipes();`,fixture);
   assert.match(element('recipe-results').innerHTML,/Defender&#39;s Leather Tunic/);
   assert.match(element('recipe-results').innerHTML,/0 observed crafters/);
+  assert.match(element('recipe-results').innerHTML,/Bind on pickup/);
+  assert.equal(vm.runInContext("itemBindingWarning({type:'ON_EQUIP'})",fixture),'');
+  assert.equal(vm.runInContext("itemBindingWarning({status:'unavailable'})",fixture),'');
   assert.equal(vm.runInContext('recipes.length',fixture),1);
   const hall=readFileSync(new URL('../public/hall.js',import.meta.url),'utf8');
   element('craft-form').elements={item_name:{value:'Defender’s Leather Tunic'}};

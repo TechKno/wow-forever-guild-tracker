@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 const hall=readFileSync(new URL('../public/hall.js',import.meta.url),'utf8');
+const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 const adventures=readFileSync(new URL('../public/adventures.js',import.meta.url),'utf8');
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const messageURL='https://discord.com/channels/111111111111111111/222222222222222222/333333333333333333';
@@ -12,10 +13,19 @@ const craft=(overrides={})=>({id:1,kind:'craft',status:'open',item_name:'Linen B
 function cards(){
   const start=hall.indexOf('function craftDiscordStatus('),end=hall.indexOf('function renderRequests(');
   assert(start>=0&&end>start,'Craft card rendering must remain available to the behavior fixture');
-  const context=vm.createContext({esc:escape,date:value=>value,materialLabels:{provided:'Requester can provide materials'},materialHTML:()=>'',matching:()=>''});
+  const context=vm.createContext({esc:escape,date:value=>value,materialLabels:{provided:'Requester can provide materials'},materialHTML:()=>'',matching:()=>'',recipeBindingData:new Map()});
+  vm.runInContext(app.slice(app.indexOf('function itemBindingWarning('),app.indexOf('let rosterLinks=')),context);
   vm.runInContext(hall.slice(start,end),context);
   return context.requestCard;
 }
+
+test('craft request cards warn when the crafted output is bind-on-pickup',()=>{
+  const render=cards();
+  assert.match(render(craft({materials:{output:{binding:{type:'ON_ACQUIRE'}}}})),/Bind on pickup/);
+  for(const binding of [{type:'ON_EQUIP'},{status:'unavailable'},null]){
+    assert.doesNotMatch(render(craft({materials:{output:{binding}}})),/Bind on pickup/);
+  }
+});
 
 test('a posted recipe request links to its Discord post and explains who can confirm delivery',()=>{
   const html=cards()(craft({discord_channel_note:'A selected crafter cannot receive a DM.'}));
