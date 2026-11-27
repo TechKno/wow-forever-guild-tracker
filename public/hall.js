@@ -224,7 +224,7 @@
   }
   function recipeInput(){
     const value=el('craft-form').elements.item_name.value.trim();
-    return recipes.find(r=>`${r.name} · #${r.id}`===value)||recipes.find(r=>r.name.toLowerCase()===value.toLowerCase());
+    return recipes.find(r=>recipeSearchText(`${r.name} · #${r.id}`)===recipeSearchText(value))||recipes.find(r=>recipeSearchText(r.name)===recipeSearchText(value));
   }
   async function loadCrafters(reset=false){
     const version=++crafterVersion,recipe=recipeInput(),chosen=reset?new Set():new Set([...el('craft-crafters').querySelectorAll('input:checked')].map(i=>Number(i.value)));
@@ -236,13 +236,13 @@
   }
   async function loadMaterials(reset=false){
     loadCrafters(reset);clearTimeout(planTimer);const version=++planVersion;if(reset)componentChoices={};const recipe=recipeInput();
-    if(!recipe){plan=null;el('craft-materials').innerHTML='<p class="subtle">Choose a known recipe for automatic requirements, or enter the total materials manually below.</p>';el('manual-material-label').hidden=false;return;}
+    if(!recipe){plan=null;el('craft-materials').innerHTML='<p class="subtle">Choose a recipe for automatic requirements, or enter the total materials manually below.</p>';el('manual-material-label').hidden=false;return;}
     el('craft-materials').innerHTML='<p class="subtle">Checking recipe materials…</p>';
     try{
       const crafts=Number(el('craft-form').elements.quantity.value)||1;
       const params=new URLSearchParams({crafts,expand:el('expand-components').checked?'1':'0',choices:JSON.stringify(componentChoices)});
       const result=await fetchJSON('/api/recipe/'+recipe.id+'?'+params);if(version!==planVersion)return;plan=result;
-      el('craft-materials').innerHTML=materialHTML(plan)+(plan.alternatives?.length?`<details class="component-choices"><summary>Choose component recipes</summary>${plan.alternatives.map(a=>`<label>${esc(a.item_name)}<select data-component="${a.item_id}"><option value="0" ${a.selected===0?'selected':''}>Provide as an item</option>${a.options.map(o=>`<option value="${o.id}" ${a.selected===o.id?'selected':''}>Craft: ${esc(o.name)} (makes ${o.yield})</option>`).join('')}</select></label>`).join('')}</details>`:'')+(plan.catalogue?`<p class="subtle">Verified material data: ${plan.catalogue.available} / ${plan.catalogue.total} observed guild recipes.</p>`:'');
+      el('craft-materials').innerHTML=materialHTML(plan)+(plan.alternatives?.length?`<details class="component-choices"><summary>Choose component recipes</summary>${plan.alternatives.map(a=>`<label>${esc(a.item_name)}<select data-component="${a.item_id}"><option value="0" ${a.selected===0?'selected':''}>Provide as an item</option>${a.options.map(o=>`<option value="${o.id}" ${a.selected===o.id?'selected':''}>Craft: ${esc(o.name)} (makes ${o.yield})</option>`).join('')}</select></label>`).join('')}</details>`:'')+(plan.catalogue?`<p class="subtle">Verified material data: ${plan.catalogue.available} / ${plan.catalogue.total} catalogued recipes.</p>`:'');
       el('manual-material-label').hidden=plan.status==='verified';
     }catch(error){if(version!==planVersion)return;plan=null;el('craft-materials').textContent=error.message;el('manual-material-label').hidden=false;}
   }

@@ -10,6 +10,8 @@ Forever endpoints and namespaces are community documented. Only the original EU 
 
 The integration distinguishes observed, stale, unavailable and unverified fields. An absent profile does not remove an otherwise verified roster member. Recipe capability requires observed recipe IDs; profession names alone do not prove a member knows an item. Recursive materials are used only when their recipe requirements are actually available.
 
+The recipe book and crafting picker combine Blizzard's profession skill-tier catalogue with learned recipes observed for current guild characters. A catalogue entry can be requested without a recorded guild crafter. The catalogue refreshes daily in small scheduled steps and publishes only after every profession tier has been read successfully, retaining the previous catalogue on failure. Material requirements for catalogue-only recipes are fetched on demand. Automatic material prefetch remains limited to observed guild recipes.
+
 Profile/roster data may lag behind the game. Activity timestamps are refresh hints, not verified live online status. Observations record when the app detected a change, not an invented in-game timestamp or unseen intermediate levels. Identical checks are omitted from history; genuine level/skill/recipe changes remain separate dated records.
 
 Useful sources:

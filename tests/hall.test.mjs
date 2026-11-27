@@ -68,6 +68,25 @@ test('cycles, unknown yields and absent reagent data never invent raw materials'
   assert.equal(normalizeRecipe({id:100,name:'Unknown'}).verified,false);
   assert.equal(buildMaterialPlan({id:100,verified:false},1,[]).status,'unavailable');
 });
+test('a catalogue recipe without an observed guild owner can be requested with verified materials',async()=>{
+  const {env,DB,a}=await fixture();
+  const recipe={...root,id:55161,name:"Defender's Leather Tunic"};
+  await DB.prepare('INSERT INTO state VALUES(?,?)').bind('recipe_catalogue',JSON.stringify({recipes:[{id:recipe.id,name:recipe.name,profession:'Leatherworking'}],observed_at:new Date().toISOString()})).run();
+  await DB.prepare('INSERT INTO recipe_details VALUES(?,?,?)').bind(recipe.id,JSON.stringify(recipe),epoch()+10000).run();
+  const list=await worker.fetch(a.request('/api/recipes'),env);
+  assert.equal(list.status,200);
+  assert.equal((await list.json()).recipes[0].name,recipe.name);
+  assert.equal((await worker.fetch(new Request(ORIGIN+'/api/recipes'),env)).status,401);
+  assert.deepEqual((await (await worker.fetch(a.request('/api/crafters/'+recipe.id),env)).json()).crafters,[]);
+  const result=await worker.fetch(a.request('/api/hall/requests',{kind:'craft',character_id:101,recipe_id:recipe.id,quantity:1}),env);
+  assert.equal(result.status,200);
+  const request=await DB.prepare('SELECT item_name,recipe_id,materials_json FROM requests').first();
+  assert.equal(request.item_name,recipe.name);
+  assert.equal(request.recipe_id,recipe.id);
+  assert.equal(JSON.parse(request.materials_json).status,'verified');
+  assert.equal((await DB.prepare('SELECT COUNT(*) count FROM request_targets').first()).count,0);
+});
+
 test('guild-only data and writes require a current verified member and CSRF protection',async()=>{
   const {env,a}=await fixture();
   assert.equal((await worker.fetch(new Request(ORIGIN+'/api/hall'),env)).status,401);

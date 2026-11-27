@@ -7,6 +7,7 @@ import {authRoute,WebError,currentUser,requireMember,requireAdmin,requireWrite,r
 import {sessionView,hallView,mutateHall} from './community.mjs';
 import {historyView,maintain} from './progress.mjs';
 import {materialPlan,hydrateOneRecipe} from './materials.mjs';
+import {recipeCatalogue,refreshRecipeCatalogue} from './recipe-catalogue.mjs';
 import {questView,questProbe} from './quests.mjs';
 import {discordAuth,discordAdmin,discordPreferences,flushDiscord,discordConfig,discordAPI} from './discord.mjs';
 import {crafterView} from './crafters.mjs';
@@ -120,6 +121,7 @@ async function handleRequest(request,env) {
         if(!result)throw new WebError('Choose a current guild character',404);return json(result);
       }
       if(url.pathname==='/api/hall')return json(await hallView(request,env));
+      if(url.pathname==='/api/recipes')return json(await recipeCatalogue(env));
       if(url.pathname==='/api/history')return json(await historyView(env,url.searchParams.get('character')));
       const crafterMatch=url.pathname.match(/^\/api\/crafters\/(\d{1,10})$/);if(crafterMatch)return json(await crafterView(request,env,Number(crafterMatch[1])));
       if(url.pathname==='/api/admin/presence-capability'){
@@ -202,6 +204,7 @@ export default {
       await refreshOneAccount(env);
       const job=await env.DB.prepare('SELECT phase,next_at FROM sync WHERE id=1').first();
       if(job.phase==='roster'&&job.next_at>Math.floor(Date.now()/1000))await hydrateOneRecipe(env);
+      await refreshRecipeCatalogue(env);
       await maintain(env);
       await queueEventCleanups(env);
       await queueCraftCleanups(env);

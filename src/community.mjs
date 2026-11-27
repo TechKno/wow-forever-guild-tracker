@@ -3,7 +3,7 @@ import {currentUser,requireMember,requireWrite,bodyJSON,ownCharacter,WebError,st
 import {discordView,requestNotifications,outboxStatement,discordReady,discordConfig} from './discord.mjs';
 import {signupStatement,roleLimits,eventTargetStatement,eventCleanupStatement,eventInactive} from './events.mjs';
 import {chosenCrafters} from './crafters.mjs';
-import {materialPlan} from './materials.mjs';
+import {materialPlan,knownRecipes} from './materials.mjs';
 import {mergeMember} from './logic.mjs';
 import {memberDirectory} from './discord-people.mjs';
 import {currentRolePreferences,withRolePreferences,saveRolePreferences} from './character-roles.mjs';
@@ -77,9 +77,9 @@ export async function hallView(request,env){
     directory:characters,people,display_groups:rosterDisplayGroups(people)};
 }
 async function recipeName(env,id){
-  const rows=await env.DB.prepare(`SELECT c.data FROM characters c JOIN verified_membership m ON m.character_id=c.id WHERE m.generation=(SELECT published FROM sync WHERE id=1)`).all();
-  for(const row of rows.results)for(const p of JSON.parse(row.data).professions||[])for(const r of p.recipes||[])if(r.id===id)return r.name;
-  throw new WebError('That recipe has not been observed in the current guild data');
+  const name=(await knownRecipes(env)).get(id);
+  if(!name)throw new WebError('That recipe is not in the Blizzard catalogue or guild observations');
+  return name;
 }
 export async function mutateHall(request,env){
   const user=await currentUser(request,env);requireMember(user);requireWrite(request,user);

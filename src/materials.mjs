@@ -1,10 +1,11 @@
 import {LOCALE} from './config.mjs';
 import {api,state} from './logic.mjs';
 import {WebError,stamp} from './auth.mjs';
+import {recipeCatalogue} from './recipe-catalogue.mjs';
 const epoch=()=>Math.floor(Date.now()/1000);
-export async function knownRecipes(env){
+export async function knownRecipes(env,includeCatalogue=true){
   const rows=await env.DB.prepare(`SELECT c.data FROM characters c JOIN verified_membership m ON m.character_id=c.id WHERE m.generation=(SELECT published FROM sync WHERE id=1)`).all();
-  const map=new Map();
+  const map=new Map(includeCatalogue?(await recipeCatalogue(env)).recipes.map(recipe=>[recipe.id,recipe.name]):[]);
   for(const row of rows.results)for(const p of JSON.parse(row.data).professions||[])for(const recipe of p.recipes||[])map.set(recipe.id,recipe.name);
   return map;
 }
@@ -22,7 +23,7 @@ export function normalizeRecipe(value){
 export async function loadRecipe(env,id,known){
   const cached=await env.DB.prepare('SELECT data,expires FROM recipe_details WHERE id=?').bind(id).first();
   if(cached&&cached.expires>epoch())return JSON.parse(cached.data);
-  const catalogue=known||await knownRecipes(env);if(!catalogue.has(id))throw new WebError('That recipe has not been observed in this guild',404);
+  const catalogue=known||await knownRecipes(env);if(!catalogue.has(id))throw new WebError('That recipe is not in the Blizzard catalogue or guild observations',404);
   let detail;
   try{
     detail=normalizeRecipe(await api(env,`/data/wow/recipe/${id}`,'static'));if(detail.id!==id||!detail.verified)throw 0;
@@ -36,7 +37,7 @@ export async function loadRecipe(env,id,known){
 }
 export async function hydrateOneRecipe(env){
   const paused=await state(env,'blizzard_cooldown');if(paused>epoch())return {processed:null,paused_until:paused};
-  const known=await knownRecipes(env);
+  const known=await knownRecipes(env,false);
   const rows=await env.DB.prepare('SELECT id,expires FROM recipe_details').all();
   const current=new Map(rows.results.map(r=>[r.id,r.expires]));
   const missing=[...known.keys()].find(id=>!current.has(id)||current.get(id)<=epoch());
