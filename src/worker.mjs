@@ -1,3 +1,8 @@
+import {availabilityRoute} from './availability.mjs';
+import {advanceWaitlists} from './waitlist.mjs';
+import {craftPlanningRoute} from './craft-planning.mjs';
+import {adventureToolsRoute} from './adventure-tools.mjs';
+import {weeklyEdition} from './newspaper.mjs';
 import {refreshOneAccount} from './account-refresh.mjs';
 import {discoverRosterAccounts} from './account-discovery.mjs';
 import {isDocumentView,recordDocumentView} from './site-analytics.mjs';
@@ -81,6 +86,10 @@ async function handleRequest(request,env) {
         try{const user=await currentUser(request,env);requireMember(user);await protectMember(request,env,user);}
         catch(error){if(error instanceof WebError&&[401,403].includes(error.status))return json({error:error.message,access_required:true},error.status);throw error;}
       }
+      if(url.pathname==='/api/availability-polls')return json(await availabilityRoute(request,env));
+      if(url.pathname==='/api/craft-planning')return json(await craftPlanningRoute(request,env));
+      if(url.pathname==='/api/dungeon-checklist')return json(await adventureToolsRoute(request,env));
+      if(url.pathname==='/api/newspaper'&&request.method==='GET')return json(await weeklyEdition(env,url.searchParams.get('week')));
       if(url.pathname==='/api/event-templates'&&request.method==='GET')return json(eventTemplateCatalogue());
       if(url.pathname==='/api/gallery'||url.pathname.startsWith('/api/gallery/')){
         const result=await galleryRoute(request,env);
@@ -213,6 +222,7 @@ export default {
       await maintain(env);
       await queueEventCleanups(env);
       await queueCraftCleanups(env);
+      await advanceWaitlists(env);
       await flushDiscord(env);
       await pollOneEventPost(env);
       await syncOneScheduledEvent(env);

@@ -60,7 +60,7 @@ export function demoFixtures(){
   const people=Object.entries(names).map(([owner,display_name])=>({key:('fictional-'+owner).padEnd(43,'_'),display_name,discord_linked:true,name_status:'observed',identity_source:'provider',own:owner==='tamsin',characters:members.filter(member=>owners.get(member.id)===owner).map(member=>({...member,is_main:!isAlt(member.id),is_alt:isAlt(member.id),association:'provider',own:owner==='tamsin',title:member.id===105?'Keeper of the herb garden':'',biography:member.id===105?'A healer, a collector of herbs, and an enthusiastic believer in bringing snacks.':'',looking_for:member.id===105?'Relaxed dungeon parties and crafting friends.':''}))}));
   const starts=new Date();starts.setUTCDate(starts.getUTCDate()+1);starts.setUTCHours(21,0,0,0);
   const event={id:'demo-deadmines',template_guidance:EVENT_CATALOGUE.templates.find(t=>t.id==='deadmines'),title:'An evening in the Deadmines',kind:'Dungeon',status:'open',starts_at:starts.toISOString(),duration_minutes:120,capacity:5,location:'Moonbrook, Westfall',description:'A relaxed run, a few quests, and good company. New adventurers welcome.',host_name:'Brann Oakshield',character_id:101,own:false,
-    signups:[{character_id:101,character_name:'Brann Oakshield',role:'Tank',source:'web',own:false},{character_id:105,character_name:'Tamsin Hearthwood',role:'Healer',source:'web',own:true}],role_limits:{Tank:1,Healer:1,Damage:3},pending_reactions:[]};
+    waitlist:[{character_name:'Rowan',role:'Tank',own:false,source:'web',position:1}],signups:[{character_id:101,character_name:'Brann Oakshield',role:'Tank',source:'web',own:false},{character_id:105,character_name:'Tamsin Hearthwood',role:'Healer',source:'web',own:true}],role_limits:{Tank:1,Healer:1,Damage:3},pending_reactions:[]};
   const events=[
     {...event,template_guidance:null,id:'demo-ended',title:'An evening of fishing',kind:'Other',starts_at:new Date(Date.now()-3*3600000).toISOString(),
       location:'Crystal Lake, Elwynn Forest',description:'An evening by the water.',role_limits:null,signups:[]},
@@ -114,6 +114,22 @@ function adminOverview(fixtures){
 }
 function apiData(path,url,fixtures){
   if(path==='/api/public')return publicCount(fixtures);
+  if(path==='/api/craft-planning')return {contributions:[],demo:true};
+  if(path==='/api/dungeon-checklist')return {dungeon:url.searchParams.get('dungeon'),quests:[{id:1,title:'Meet the local scout',quest_id:null,can_remove:false,completed:[101]}],demo:true};
+  if(path==='/api/availability-polls'){
+    const slots=[2,3,4].map((n,i)=>{const d=new Date();d.setUTCDate(d.getUTCDate()+n);d.setUTCHours(19,0,0,0);return {time:d.toISOString(),names:i===1?['Brann Oakshield','Rowan']:i===0?['Rowan']:[]};});
+    return {polls:[{id:'demo-poll',title:'A night in Shadowfang Keep',kind:'Dungeon',host:'Tamsin Hearthwood',slots,capacity:5,duration:120,own:true,can_close:true,responses:2,unavailable:[],mine:null}],demo:true};
+  }
+  if(path==='/api/newspaper'){
+    const week=Number(url.searchParams.get('week')||0),date=new Date();
+    date.setUTCHours(0,0,0,0);date.setUTCDate(date.getUTCDate()-((date.getUTCDay()+6)%7+week*7));
+    const start=date.toISOString(),story=entry=>({total:1,characters:1,stories:[{...entry,observed_at:start}]});
+    return {week,start,end:new Date(+date+604800000).toISOString(),sections:{
+      joined:story({name:'Rowan Copperleaf'}),level:story({name:'Brann Oakshield',from:18,to:23}),
+      recipe:story({name:'Tamsin Hearthwood',profession:'Tailoring',items:['Linen Bag','Linen Cloak']}),
+      skill:story({name:'Tamsin Hearthwood',profession:'Tailoring',from:50,to:55})},crafts:{total:3,items:[{item_name:'Linen Bag',orders:3,quantity:5}]},
+      diary:week?[]:fixtures.hall.events.filter(e=>e.status==='open'&&Date.parse(e.starts_at)>Date.now()).slice(0,2),demo:true};
+  }
   if(path==='/api/event-templates')return {...EVENT_CATALOGUE,demo:true};
   if(path==='/api/gallery')return {items:url.searchParams.get('removed')==='1'?[]:galleryTitles.map((title,index)=>({id:galleryIds[index],title,caption:'An original fictional illustration for the read-only gallery preview. No member screenshot is shown.',author_name:['moss.and.moon','Oakshield','Cogworks'][index],created_at:observedAt,width:1200,height:750,image_url:`/api/gallery/${galleryIds[index]}/image`,thumbnail_url:`/api/gallery/${galleryIds[index]}/thumbnail`,can_manage:true,removed:false})),next:null,limits:{max_photos:200,max_bytes:100000000},can_upload:true,demo:true};
   if(path==='/api/status')return fixtures.status;

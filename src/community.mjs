@@ -1,7 +1,9 @@
+import {resolvePoll,pollEventStatement} from './availability.mjs';
 import {GUILD} from './config.mjs';
 import {currentUser,requireMember,requireWrite,bodyJSON,ownCharacter,WebError,stamp} from './auth.mjs';
 import {discordView,requestNotifications,outboxStatement,discordReady,discordConfig} from './discord.mjs';
 import {signupStatement,roleLimits,eventTargetStatement,eventCleanupStatement,eventInactive} from './events.mjs';
+import {advanceWaitlists,enqueue,waitingMembers,withdraw} from './waitlist.mjs';
 import {chosenCrafters} from './crafters.mjs';
 import {materialPlan,knownRecipes} from './materials.mjs';
 import {mergeMember} from './logic.mjs';
@@ -41,7 +43,7 @@ export async function sessionView(request,env){
 }
 export async function hallView(request,env){
   const user=await currentUser(request,env);requireMember(user);
-  const [requests,events,signups,directory,popular,targets,pendingReactions,craftPosts]=await Promise.all([
+  const [requests,events,signups,directory,popular,targets,pendingReactions,craftPosts,queues]=await Promise.all([
     env.DB.prepare(`SELECT r.*,json_extract(m.data,'$.name') character_name,json_extract(cm.data,'$.name') crafter_name
       FROM requests r LEFT JOIN verified_membership m ON m.character_id=r.character_id AND m.generation=(SELECT published FROM sync WHERE id=1)
       LEFT JOIN users c ON c.id=r.crafter_id LEFT JOIN verified_membership cm ON cm.character_id=c.main_character_id AND cm.generation=(SELECT published FROM sync WHERE id=1)
@@ -65,15 +67,16 @@ export async function hallView(request,env){
       GROUP BY CASE WHEN recipe_id IS NOT NULL THEN 'recipe:'||recipe_id ELSE 'manual:'||LOWER(TRIM(item_name)) END ORDER BY request_count DESC,total_crafts DESC LIMIT 8`)
       .bind(new Date(Date.now()-30*86400000).toISOString()).all(),
     env.DB.prepare(`SELECT t.request_id,t.character_id,json_extract(m.data,'$.name') name FROM request_targets t LEFT JOIN verified_membership m ON m.character_id=t.character_id AND m.generation=(SELECT published FROM sync WHERE id=1) WHERE t.request_id IN (SELECT id FROM requests ORDER BY created_at DESC LIMIT 150)`).all(),
-    env.DB.prepare("SELECT event_id,display_name,result,signature FROM discord_event_reactions WHERE signature<>'' AND result NOT IN ('confirmed','removed') ORDER BY first_seen LIMIT 100").all(),
-    env.DB.prepare("SELECT o.reference_id request_id,o.status,o.last_error,p.guild_id,p.channel_id,p.message_id FROM discord_outbox o LEFT JOIN discord_craft_posts p ON p.request_id=o.reference_id WHERE o.kind='craft_post' AND o.reference_id IN (SELECT id FROM requests ORDER BY created_at DESC LIMIT 150)").all()
+    env.DB.prepare("SELECT event_id,display_name,result,signature FROM discord_event_reactions r WHERE signature<>'' AND result NOT IN ('confirmed','removed') AND NOT EXISTS(SELECT 1 FROM event_waitlist_active q WHERE q.event_id=r.event_id AND q.user_id=r.user_id) ORDER BY first_seen LIMIT 100").all(),
+    env.DB.prepare("SELECT o.reference_id request_id,o.status,o.last_error,p.guild_id,p.channel_id,p.message_id FROM discord_outbox o LEFT JOIN discord_craft_posts p ON p.request_id=o.reference_id WHERE o.kind='craft_post' AND o.reference_id IN (SELECT id FROM requests ORDER BY created_at DESC LIMIT 150)").all(),
+    waitingMembers(env,user.id)
   ]);
   const discordGuild=(await discordConfig(env)).guild_id,rolePreferences=await currentRolePreferences(env);
   const effectiveMains=effectivePlayerMains(directory.results);
   const characters=directory.results.map(d=>{const roster=JSON.parse(d.data),view=mergeMember(roster,d.details?JSON.parse(d.details):{}),isMain=effectiveMains.get(d.user_id)===d.character_id;return withRolePreferences({...roster,level:view.level,level_source:view.level_source,level_observed_at:view.level_observed_at,user_id:d.user_id,is_main:isMain,is_alt:Boolean(d.show_as_alt)&&!isMain,title:d.title||'',biography:d.biography||'',looking_for:d.looking_for||'',own:d.user_id===user.id},rolePreferences);});
   const people=await memberDirectory(env,user,characters,rolePreferences);
   return {discord_guild_id:discordGuild,popular:popular.results,requests:requests.results.map(r=>{const {materials_json,change_id,...safe}=r;const post=craftPosts.results.find(p=>p.request_id===r.id),active=['open','claimed'].includes(r.status);return {...safe,discord_message_url:active&&post?.message_id?`https://discord.com/channels/${post.guild_id}/${post.channel_id}/${post.message_id}`:null,discord_channel_status:!active||!post?null:post.status==='failed'?'failed':post.message_id?'posted':'pending',discord_channel_note:active&&post?.last_error?post.last_error:null,targets:targets.results.filter(t=>t.request_id===r.id).map(t=>({character_id:t.character_id,name:t.name||'Former guild character'})),asked_me:targets.results.some(t=>t.request_id===r.id&&user.characters.some(c=>c.id===t.character_id)),materials_preference:r.materials,materials:materials_json?JSON.parse(materials_json):null,own:r.owner_id===user.id,claimed_by_me:r.crafter_id===user.id};}),
-    events:events.results.map(e=>{const {template_json,...safe}=e;return {...safe,template_guidance:eventTemplateGuidance(e),discord_message_url:e.discord_message_id?`https://discord.com/channels/${discordGuild}/${e.discord_channel_id}/${e.discord_message_id}`:null,pending_reactions:pendingReactions.results.filter(p=>p.event_id===e.id).map(p=>({name:p.display_name,reason:p.result,roles:p.signature.split('|')})),role_limits:roleLimits(e),own:e.owner_id===user.id,signups:signups.results.filter(s=>s.event_id===e.id).map(s=>({...s,own:s.user_id===user.id}))};}),
+    events:events.results.map(e=>{const {template_json,...safe}=e;return {...safe,template_guidance:eventTemplateGuidance(e),discord_message_url:e.discord_message_id?`https://discord.com/channels/${discordGuild}/${e.discord_channel_id}/${e.discord_message_id}`:null,pending_reactions:pendingReactions.results.filter(p=>p.event_id===e.id).map(p=>({name:p.display_name,reason:p.result,roles:p.signature.split('|')})),role_limits:roleLimits(e),waitlist:queues.get(e.id)||[],own:e.owner_id===user.id,signups:signups.results.filter(s=>s.event_id===e.id).map(s=>({...s,own:s.user_id===user.id}))};}),
     directory:characters,people,display_groups:rosterDisplayGroups(people)};
 }
 async function recipeName(env,id){
@@ -155,20 +158,29 @@ export async function mutateHall(request,env){
     return {message:'Request updated'};
   }
   if(path==='/api/hall/events'){
-    const char=ownCharacter(user,body.character_id),starts=new Date(body.starts_at);
+    const plan=Object.hasOwn(body,"poll_id")?await resolvePoll(env,user,body):body;
+    const char=ownCharacter(user,plan.character_id),starts=new Date(plan.starts_at);
     const quotaMessage='Finish or cancel an existing event before planning more than 5 active events.';
     const active=await env.DB.prepare("SELECT COUNT(*) count FROM events WHERE owner_id=? AND status='open' AND datetime(starts_at,'+'||duration_minutes||' minutes')>datetime('now')").bind(user.id).first();
     if(active.count>=5)throw new WebError(quotaMessage,429);
     if(!Number.isFinite(starts.valueOf())||starts.valueOf()<Date.now()-3600000||starts.valueOf()>Date.now()+365*86400000)throw new WebError('Choose an event time within the next year');
-    const settings=eventTemplateSettings(body),id=crypto.randomUUID(),duration=integer(body.duration_minutes??settings.template_guidance?.duration_minutes??120,15,720),kind=settings.kind;
+    const settings=eventTemplateSettings(plan),id=crypto.randomUUID(),duration=integer(plan.duration_minutes??settings.template_guidance?.duration_minutes??120,15,720),kind=settings.kind;
     if(['Dungeon','Raid'].includes(kind)&&starts.valueOf()<Date.now()+60000)throw new WebError('Choose a dungeon or raid start time at least one minute ahead');
     const statements=[env.DB.prepare("INSERT INTO events(id,owner_id,character_id,title,kind,description,location,starts_at,capacity,created_at,duration_minutes,role_limits_json,template_id,template_json) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM events WHERE owner_id=? AND status='open' AND datetime(starts_at,'+'||duration_minutes||' minutes')>datetime('now'))<5")
-      .bind(id,user.id,char.id,text(body.title??settings.template_guidance?.name,100,3),kind,text(body.description||'',1000),text(body.location??settings.template_guidance?.location??'',100),starts.toISOString(),settings.capacity,stamp(),duration,settings.role_limits?JSON.stringify(settings.role_limits):null,settings.template_id,settings.template_guidance?JSON.stringify(settings.template_guidance):null,user.id)];
+      .bind(id,user.id,char.id,text(plan.title??settings.template_guidance?.name,100,3),kind,text(plan.description||'',1000),text(plan.location??settings.template_guidance?.location??'',100),starts.toISOString(),settings.capacity,stamp(),duration,settings.role_limits?JSON.stringify(settings.role_limits):null,settings.template_id,settings.template_guidance?JSON.stringify(settings.template_guidance):null,user.id)];
     if(['Dungeon','Raid'].includes(kind)&&await discordReady(env))statements.push(outboxStatement(env,'event:'+id+':create','event',id,null,{}));
     const config=await discordConfig(env);if(await discordReady(env))statements.push(eventTargetStatement(env,id,config));
     if(config.events_channel_id&&await discordReady(env))statements.push(outboxStatement(env,'event-post:'+id+':create','event_post',id,null,{}));
-    const [created]=await env.DB.batch(statements);if(!changed(created))throw new WebError(quotaMessage,429);
-    return {message:statements.length>1?'Event created. Discord updates are queued.':'Event created'};
+    const queued=statements.length>1;
+    if(plan.poll_id)statements.push(pollEventStatement(env,plan,id));
+    let created;
+    try{[created]=await env.DB.batch(statements);}
+    catch(error){
+      if(plan.poll_id)await resolvePoll(env,user,plan);
+      throw error;
+    }
+    if(!changed(created))throw new WebError(quotaMessage,429);
+    return {message:queued?'Event created. Discord updates are queued.':'Event created'};
   }
   const eventMatch=path.match(/^\/api\/hall\/events\/([a-f0-9-]{36})$/);
   if(eventMatch){
@@ -179,23 +191,30 @@ export async function mutateHall(request,env){
       const statements=[env.DB.prepare("UPDATE events SET status='cancelled' WHERE id=?").bind(event.id),eventCleanupStatement(env,event.id)];
       await env.DB.batch(statements);return {message:'Event cancelled. Its Discord announcement and event are queued for deletion; website history is retained.'};
     }
+    if(body.action==='unwaitlist')return withdraw(env,event.id,user.id);
     if(body.action==='leave'){
       const previous=await env.DB.prepare('SELECT user_id FROM event_signups WHERE event_id=? AND user_id=?').bind(event.id,user.id).first();
       if(!previous)return {message:'You are not signed up for this event.'};
       const statements=[env.DB.prepare('DELETE FROM event_signups WHERE event_id=? AND user_id=?').bind(event.id,user.id),env.DB.prepare("UPDATE discord_event_reactions SET handled=1,result='removed' WHERE event_id=? AND user_id=?").bind(event.id,user.id)],config=await discordConfig(env);
       if(config.events_channel_id&&await discordReady(env))statements.push(outboxStatement(env,'event-post:'+event.id+':leave:'+crypto.randomUUID(),'event_post',event.id,null,{}));
-      await env.DB.batch(statements);return {message:'Your sign-up was removed'};
+      await env.DB.batch(statements);await advanceWaitlists(env,event.id);
+      return {message:'Your sign-up was removed'};
     }
-    if(body.action!=='join')throw new WebError('Choose a valid action');
+    if(!['join','waitlist'].includes(body.action))throw new WebError('Choose a valid action');
     const allowed=['Dungeon','Raid'].includes(event.kind)?['Tank','Healer','Damage']:event.kind==='Roleplay'?['Roleplay','Social']:['Tank','Healer','Damage','Roleplay','Social'];
     const char=ownCharacter(user,body.character_id),role=choice(body.role,allowed),note=text(body.note||'',200);
     if(eventInactive(event))throw new WebError('This role or event is full, or the event was cancelled',409);
+    if(body.action==='waitlist'){
+      if(!await enqueue(env,event,user.id,char.id,role))throw new WebError('Choose a full role with a waiting list. You can hold one confirmed or waiting place per event.',409);
+      return {message:'You joined the waiting list. Your place will be confirmed automatically when available.'};
+    }
     const previous=await env.DB.prepare('SELECT character_id,role,note,source FROM event_signups WHERE event_id=? AND user_id=?').bind(event.id,user.id).first();
     if(previous?.source==='web'&&previous.character_id===char.id&&previous.role===role&&previous.note===note)return {message:'Your event sign-up is already saved.'};
     const statements=[signupStatement(env,event,user.id,char.id,role,note,'web'),env.DB.prepare("UPDATE discord_event_reactions SET handled=1,result='confirmed' WHERE event_id=? AND user_id=? AND EXISTS(SELECT 1 FROM event_signups WHERE event_id=? AND user_id=? AND character_id=? AND role=? AND source='web')").bind(event.id,user.id,event.id,user.id,char.id,role)],config=await discordConfig(env);
     if(config.events_channel_id&&await discordReady(env))statements.push(outboxStatement(env,'event-post:'+event.id+':join:'+crypto.randomUUID(),'event_post',event.id,null,{}));
     const [result]=await env.DB.batch(statements);
     if(!changed(result))throw new WebError('This role or event is full, or the event was cancelled',409);
+    if(previous&&previous.role!==role)await advanceWaitlists(env,event.id);
     return {message:'Event sign-up saved'};
   }
   throw new WebError('Not found',404);

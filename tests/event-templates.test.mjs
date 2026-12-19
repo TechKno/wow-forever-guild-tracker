@@ -144,3 +144,105 @@ test('pre-launch raid plans display current access while retaining custom settin
   assert.doesNotMatch(eventGuideLines(event).join(' '),/Announced/);
   assert.equal(event.template_json,JSON.stringify(prior));
 });
+
+import {availabilityRoute,resolvePoll,pollEventStatement} from '../src/availability.mjs';
+import {weeklyEdition,storyGroups} from '../src/newspaper.mjs';
+
+const pollPath='/api/availability-polls';
+const slots=()=>[3,4].map(n=>new Date(Math.floor(Date.now()/60000)*60000+n*86400000).toISOString());
+async function pollFixture(){
+  const f=await fixture(),[host,guest,other]=f.users;
+  const vote=(u,data)=>availabilityRoute(u.request(pollPath,data),f.env);
+  const create={action:'create',character_id:host.character,title:'A fictional poll',template_id:'deadmines',slots:slots()};
+  const {id}=await vote(host,create);
+  return {...f,host,guest,other,vote,create,id};
+}
+test('availability is one editable response per guild account and never a signup',async()=>{
+  const {DB,host,guest,other,vote,create,id}=await pollFixture();
+  const ballot={action:'vote',poll_id:id,character_id:guest.character,choices:create.slots};
+  await vote(guest,ballot);
+  const [result]=(await vote(host)).polls;
+  assert.deepEqual(result.slots.map(s=>s.names.length),[1,1]);
+  assert.equal(result.own,true);assert.equal(result.responses,1);
+  assert.ok(!JSON.stringify(result).includes(guest.id));
+  await vote(guest,{...ballot,choices:[]});
+  const [updated]=(await vote(guest)).polls;
+  assert.equal(updated.responses,1);assert.equal(updated.unavailable.length,1);assert.deepEqual(updated.mine.choices,[]);
+  assert.equal(updated.can_close,false);
+  await assert.rejects(vote(other,ballot),{status:403});
+  await assert.rejects(vote(guest,{...ballot,choices:[new Date().toISOString()]}));
+  await assert.rejects(vote(guest,{...ballot,choices:[create.slots[0],create.slots[0]]}));
+  await assert.rejects(vote(guest,{action:'close',poll_id:id}),{status:403});
+  DB.raw.prepare('DELETE FROM character_links WHERE user_id=?').run(guest.id);
+  assert.equal((await vote(host)).polls[0].responses,0);
+  assert.equal(DB.raw.prepare('SELECT COUNT(*) n FROM event_signups').get().n,0);
+  assert.equal(DB.raw.prepare('SELECT COUNT(*) n FROM discord_outbox').get().n,0);
+});
+test('a host schedules exactly one future option, retaining trusted event type, capacity and host',async()=>{
+  const {DB,env,host,guest,vote,create,id}=await pollFixture();
+  const plan={poll_id:id,starts_at:create.slots[0],character_id:guest.character,capacity:30,kind:'Raid',title:'Bad override'};
+  const schedule=(u,body)=>mutateHall(u.request('/api/hall/events',body),env);
+  await assert.rejects(schedule(guest,plan),{status:403});
+  await assert.rejects(schedule(host,{...plan,starts_at:new Date().toISOString()}));
+  await schedule(host,plan);
+  const saved=DB.raw.prepare('SELECT * FROM events').get();
+  assert.equal(saved.title,create.title);assert.equal(saved.character_id,host.character);
+  assert.equal(saved.template_id,'deadmines');assert.equal(saved.capacity,5);assert.equal(saved.kind,'Dungeon');
+  assert.equal(saved.starts_at,plan.starts_at);
+  assert.deepEqual((await vote(host)).polls,[]);
+  await assert.rejects(schedule(host,plan),{status:409});
+  assert.equal(DB.raw.prepare('SELECT COUNT(*) n FROM events').get().n,1);
+});
+test('poll writes enforce membership, CSRF, time bounds, quota and concurrent closure',async()=>{
+  const {DB,env,host,guest,vote,create,id}=await pollFixture();
+  const invalid=host.request(pollPath,create);invalid.headers.delete('X-CSRF-Token');
+  await assert.rejects(availabilityRoute(invalid,env),{status:403});
+  await assert.rejects(availabilityRoute(new Request(ORIGIN+pollPath),env),{status:401});
+  for(const bad of [[create.slots[0]],Array(9).fill(create.slots[0]),[create.slots[0],create.slots[0]],[create.slots[0],new Date(0).toISOString()]]){
+    await assert.rejects(vote(host,{...create,slots:bad}));
+  }
+  for(let n=0;n<4;n++)await vote(host,create);
+  await assert.rejects(vote(host,create),{status:429});
+  const plan=await resolvePoll(env,host,{poll_id:id,starts_at:create.slots[0]});
+  await vote(host,{action:'close',poll_id:id});
+  await assert.rejects(vote(guest,{action:'vote',poll_id:id,character_id:guest.character,choices:[]}),{status:409});
+  const insert=DB.prepare("INSERT INTO events(id,owner_id,character_id,title,kind,starts_at,capacity,created_at) VALUES('fake',?,?,?,'Dungeon',?,5,?)").bind(host.id,host.character,plan.title,plan.starts_at,new Date().toISOString());
+  await assert.rejects(DB.batch([insert,pollEventStatement(env,plan,'fake')]),/NOT NULL/);
+  assert.equal(DB.raw.prepare('SELECT COUNT(*) n FROM events').get().n,0);
+});
+test('the newspaper uses Monday UTC, counts beyond the feed, isolates private fields and omits cancelled dates',async()=>{
+  const {DB,env,users:[host]}=await fixture(),now=Date.parse('2026-12-19T08:00:00Z');
+  const add=DB.raw.prepare("INSERT INTO activity VALUES(?,101,?,'Test Character reached level 22','Previously observed at level 21',?)");
+  for(let n=0;n<125;n++)add.run(String(n),'level','2026-12-14T00:00:00.000Z');
+  add.run('prior','joined','2026-12-13T23:59:59.999Z');add.run('later','skill','2026-12-19T08:00:01.000Z');
+  for(const status of ['open','cancelled'])DB.raw.prepare("INSERT INTO events(id,owner_id,character_id,title,kind,starts_at,capacity,created_at,status) VALUES(?,?,101,?,'Dungeon','2026-12-20T13:00:00.000Z',5,'2026-12-15',?)").run(status,host.id,status,status);
+  for(const status of ['open','complete'])DB.raw.prepare("INSERT INTO requests(id,kind,owner_id,character_id,item_name,quantity,notes,status,created_at,updated_at) VALUES(?,'craft',?,101,'Linen Bag',3,'private memo',?,'2026-12-14','2026-12-15T00:00:00.000Z')").run(status,host.id,status);
+  const issue=await weeklyEdition(env,null,now);
+  assert.equal(issue.start,'2026-12-14T00:00:00.000Z');assert.equal(issue.sections.level.total,125);
+  assert.equal(issue.sections.level.stories.length,1);assert.equal(issue.sections.level.characters,1);assert.equal(issue.sections.joined.total,0);
+  assert.equal(issue.sections.skill.total,0);assert.equal(issue.diary.length,1);
+  assert.equal(issue.crafts.total,1);assert.equal(issue.crafts.items[0].quantity,3);
+  assert.doesNotMatch(JSON.stringify(issue),/private memo|cancelled|fixture-user/);
+  const old=await weeklyEdition(env,'1',now);assert.equal(old.sections.joined.total,1);assert.equal(old.sections.level.total,0);
+  await assert.rejects(weeklyEdition(env,'13',now));await assert.rejects(weeklyEdition(env,'-1',now));
+});
+
+test('the weekly paper combines repeat observations and keeps each character and profession separate',()=>{
+  const row=(kind,title,detail='',character_id=101)=>({character_id,kind,title,detail,observed_at:'2026-12-14T12:00:00Z',total:3});
+  const s=storyGroups([
+    row('level','Rowan reached level 24','Previously observed at level 23 · Blizzard guild roster'),
+    row('level','Rowan reached level 23','Previously observed at level 19'),
+    row('level','Sable reached level 12','Previously observed at level 11',102),
+    row('joined','Sable was verified in the guild','',102),row('joined','Sable appeared in the guild roster','',102),
+    row('recipe','2 new First Aid recipes observed for Rowan','Silk Bandage, Heavy Silk Bandage'),
+    row('recipe','1 new First Aid recipe observed for Rowan','Silk Bandage'),
+    row('skill','Rowan improved First Aid','21 → 31 / 75'),
+    row('skill','Rowan improved First Aid','15 → 21 / 75'),
+    row('skill','Rowan improved Cooking','15 → 24 / 75')
+  ]);
+  assert.equal(s.level.characters,2);assert.equal(s.level.stories[0].from,19);assert.equal(s.level.stories[0].to,24);
+  assert.deepEqual(s.joined.stories.map(x=>x.name),['Sable']);
+  assert.equal(s.skill.stories.length,2);assert.equal(s.skill.stories[0].from,15);
+  assert.deepEqual(s.recipe.stories[0].items,['Silk Bandage','Heavy Silk Bandage']);
+  assert.doesNotMatch(JSON.stringify(s),/character_id|Previously observed|verified in the guild/);
+});

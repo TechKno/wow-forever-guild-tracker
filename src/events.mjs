@@ -19,6 +19,9 @@ export function signupStatement(env,event,userId,characterId,role,note='',source
     AND NOT EXISTS(SELECT 1 FROM event_signups WHERE event_id=? AND character_id=? AND user_id<>?)
     AND (SELECT COUNT(*) FROM event_signups WHERE event_id=? AND user_id<>?)<?
     AND (SELECT COUNT(*) FROM event_signups WHERE event_id=? AND role=? AND user_id<>?)<?
+    AND (NOT EXISTS(SELECT 1 FROM event_waitlist_active q WHERE q.event_id=? AND (q.split_roles=0 OR q.role=?))
+      OR EXISTS(SELECT 1 FROM event_signups s WHERE s.event_id=? AND s.user_id=? AND (?=0 OR s.role=?)))
     ON CONFLICT(event_id,user_id) DO UPDATE SET character_id=excluded.character_id,role=excluded.role,note=excluded.note,updated_at=excluded.updated_at,source=excluded.source`)
-    .bind(event.id,userId,characterId,role,note,new Date().toISOString(),source,event.id,userId,characterId,source,userId,characterId,event.id,characterId,userId,event.id,userId,event.capacity,event.id,role,userId,cap);
+    .bind(event.id,userId,characterId,role,note,new Date().toISOString(),source,event.id,userId,characterId,source,userId,characterId,event.id,characterId,userId,event.id,userId,event.capacity,event.id,role,userId,cap,
+      event.id,role,event.id,userId,limits?1:0,role);
 }

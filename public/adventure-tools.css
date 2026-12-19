@@ -1,0 +1,124 @@
+#tools .tool-card[hidden] { display: none !important; }
+#tools .at-menu, #tools .at-panel {
+  --at-edge: var(--theme-border, #d5b989);
+  --at-ink: var(--theme-ink, #402e20);
+  --at-accent: var(--theme-gold, #754512);
+  --at-soft: var(--theme-raised, #fbf1da);
+  max-width: 920px;
+  color: var(--at-ink);
+}
+#tools .at-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 16px;
+}
+#tools .at-menu .button {
+  flex: 1 0 auto;
+  background: var(--at-soft);
+  border: 1px solid var(--at-edge);
+  color: var(--at-ink);
+}
+#tools .at-menu .button[aria-pressed="true"] {
+  background: var(--theme-gold, #774618);
+  color: var(--theme-on-accent, #fffaf0);
+  border-color: var(--at-accent);
+}
+#tools :is(.at-panel, .at-menu) .button {
+  white-space: normal;
+  padding: 9px 12px;
+  min-height: 44px;
+  line-height: 1.3;
+  text-align: center;
+}
+#tools :is(.at-panel, .at-menu) :focus-visible {
+  outline: 2px solid var(--at-accent);
+  outline-offset: 3px;
+}
+#tools .at-panel {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.at-panel :is(p,h3) { margin: 0 0 12px; }
+.at-panel :is(.at-source,small) { color: var(--theme-muted, #70573a); font-size: .9em; }
+.at-panel .at-source { margin: 16px 0; }
+.at-panel :is(a,summary) { color: var(--at-accent); text-decoration: underline; }
+.at-panel summary { cursor: pointer; padding-block: 8px; }
+.at-panel label, .at-panel fieldset {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 6px;
+  color: inherit;
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.at-panel :is(input:not([type="checkbox"]), select, progress) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 16px;
+  accent-color: var(--at-accent);
+}
+.at-panel :is(input:not([type="checkbox"]),select) { min-height: 44px; }
+#tools .at-panel :is(input:not([type="checkbox"]),select) {
+  background-color: var(--theme-surface, #fffefa);
+  border: 1px solid var(--at-edge);
+  border-radius: 6px;
+  color: var(--at-ink);
+  padding: 9px;
+}
+#tools .at-panel :is(input:not([type="checkbox"]),select):disabled { opacity: .65; }
+.at-panel .at-grid, .at-panel .at-cards, .at-panel .at-pair, #at-add, #at-areas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr));
+  align-items: end;
+  gap: 14px;
+  margin: 16px 0;
+}
+.at-panel .at-cards { grid-template-columns: repeat(auto-fit,minmax(min(100%,270px),1fr)); align-items: stretch; }
+.at-panel .at-pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.at-panel :is(.at-summary,.at-run,fieldset) {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  border: 1px solid var(--at-edge);
+  border-radius: 10px;
+  background: var(--at-soft);
+  margin: 0;
+  padding: clamp(12px,2vw,20px);
+}
+.at-panel .at-summary { margin-block: 18px; border-inline-start: 4px solid var(--at-accent); }
+.at-panel .at-summary strong, .at-panel legend {
+  color: var(--at-accent);
+  font-weight: 700;
+  font-size: 18px;
+}
+.at-panel .at-run { grid-template-rows: auto auto auto 1fr auto; }
+.at-panel .at-run h3 { font-size: 21px; margin: 0; }
+.at-panel .at-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--at-edge);
+}
+.at-panel .at-line[data-ready="true"] { color: var(--theme-green, #30532d); }
+.at-panel .at-check { display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 44px; }
+.at-panel .at-check input { width: 21px; height: 21px; flex: none; accent-color: var(--at-accent); }
+#at-work[aria-busy="true"] { opacity: .75; }
+#at-feedback { margin-block: 10px 0; }
+@media (max-width: 540px) {
+  #tools .at-menu { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #tools .at-menu .button:last-child { grid-column: 1 / -1; }
+  #tools .at-menu .button { padding-inline: 5px; font-size: 13px; }
+  .at-panel .at-pair { gap: 8px; }
+  .at-panel .at-pair fieldset { padding: 8px; }
+  .at-panel .at-pair legend { font-size: 14px; }
+  .at-panel .at-pair label { font-size: 13px; }
+  #tools .at-panel .at-pair :is(input:not([type="checkbox"]),select) { padding-inline: 5px; }
+}

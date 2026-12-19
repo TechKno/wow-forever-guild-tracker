@@ -67,7 +67,7 @@ test('public summary and health checks are read-only, and HEAD returns headers w
 });
 
 test('every private API fails anonymously before database queries, hydration, provider fetches or asset fallback',async()=>{
-  const f=await fixture(),paths=['/api/event-templates','/api/gallery','/api/gallery/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/image','/api/gallery/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/thumbnail','/api/gallery/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/remove','/api/gallery/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/restore','/api','/api/me','/api/status','/api/members','/api/history?character=101','/api/recipe-bindings?ids=100','/api/recipe/100','/api/characters/101/talents','/api/crafters/100','/api/hall','/api/quests/areas','/api/evidence','/api/admin/status','/api/admin/discord','/api/admin/character-mappings','/api/admin/character-check?character=Secret','/api/admin/presence-capability','/api/admin/discord/channels','/api/public/','/api/unknown'];
+  const f=await fixture(),paths=['/api/newspaper?week=0','/api/availability-polls','/api/craft-planning','/api/dungeon-checklist?dungeon=deadmines','/api/event-templates','/api/gallery','/api/gallery/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/image','/api/gallery/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/thumbnail','/api/gallery/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/remove','/api/gallery/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/restore','/api','/api/me','/api/status','/api/members','/api/history?character=101','/api/recipe-bindings?ids=100','/api/recipe/100','/api/characters/101/talents','/api/crafters/100','/api/hall','/api/quests/areas','/api/evidence','/api/admin/status','/api/admin/discord','/api/admin/character-mappings','/api/admin/character-check?character=Secret','/api/admin/presence-capability','/api/admin/discord/channels','/api/public/','/api/unknown'];
   await withoutNetwork(async()=>{
     for(const path of paths)for(const method of ['GET','HEAD','POST']){
       const before=f.DB.queries.length,response=await worker.fetch(anonymous(path,{method}),f.env);assert.equal(response.status,401,path+' '+method);privateHeaders(response);assert.equal(f.DB.queries.length,before,path+' must not run endpoint queries');
@@ -86,7 +86,7 @@ test('expired sessions, stale ownership, former guild members and manual mapping
 });
 
 test('verified members retain private data access while ordinary admin denials do not signal lost membership',async()=>{
-  const f=await fixture();for(const path of ['/api/me','/api/status','/api/members','/api/history?character=101']){
+  const f=await fixture();for(const path of ['/api/newspaper?week=0','/api/availability-polls','/api/craft-planning','/api/dungeon-checklist?dungeon=deadmines','/api/me','/api/status','/api/members','/api/history?character=101']){
     const response=await worker.fetch(f.member.request(path),f.env);assert.equal(response.status,200,path);privateHeaders(response);
   }
   const denied=await worker.fetch(f.member.request('/api/admin/status'),f.env);assert.equal(denied.status,403);assert(!('access_required' in await denied.json()));

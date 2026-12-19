@@ -1,0 +1,21 @@
+#availability-polls{grid-column:1/-1;min-width:0;padding:18px 20px;background:var(--theme-surface,#fff8e8);border:1px solid var(--theme-border,#c9ac75);border-radius:14px;color:var(--theme-ink,#3d291c);overflow-wrap:anywhere}
+#availability-polls:empty,#availability-polls p:empty{display:none}
+#availability-polls :is(.ap-heading,.ap-actions,.ap-time){display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#availability-polls h3,#availability-polls h4{font:700 1.32rem Georgia,serif;color:var(--theme-ink,#482b17);margin:0}
+#availability-polls p,#availability-polls small{color:var(--theme-muted,#655038);font-size:.9rem;line-height:1.45;margin:5px 0;display:block}
+#availability-polls summary{font-weight:bold;color:var(--theme-gold,#79441a);cursor:pointer;padding:10px 0}
+#availability-polls .ap-list,#availability-polls .ap-pair,#availability-polls .ap-times{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px}
+#availability-polls .ap-time{flex-wrap:nowrap;min-width:0}
+#availability-polls .ap-card{border:1px solid var(--theme-border,#d0b781);border-radius:10px;background:var(--theme-raised,#fbefd4);min-width:0;padding:16px}
+#availability-polls form{display:grid;gap:10px;margin:8px 0;grid-template-columns:minmax(0,1fr)}
+#availability-polls label{min-width:0;display:grid;gap:6px;font-size:.94rem}
+#availability-polls :is(select,input:not([type=checkbox])){font:inherit;box-sizing:border-box;min-width:0;width:100%;height:42px;border:1px solid var(--theme-border,#baa374);border-radius:7px;background:var(--theme-surface,#fff9ed);color:inherit;padding:6px}
+#availability-polls fieldset{margin:0;padding:0;border:none;min-width:0}
+#availability-polls legend{font-weight:600;padding:5px 0}
+#availability-polls .ap-choice{display:grid;grid-template-columns:20px 1fr auto;gap:10px;align-items:center;border-block-start:1px solid var(--theme-border,#d0b781);cursor:pointer;padding:10px 5px;min-height:44px}
+#availability-polls .ap-choice:has(:checked){background:var(--theme-green-surface,#e8ecd5)}
+#availability-polls .ap-choice strong{color:var(--theme-green,#365220)}
+#availability-polls input[type=checkbox]{width:18px;height:18px;accent-color:var(--theme-green,#42674b);margin:0}
+#availability-polls .button{min-height:40px;white-space:normal}
+#availability-polls [role=status]{color:var(--theme-ink,#4a2e14);font-weight:600}
+@media(max-width:600px){#availability-polls,#availability-polls .ap-card{padding:12px}#availability-polls .ap-actions>*{flex:1}}

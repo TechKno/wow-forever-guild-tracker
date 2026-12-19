@@ -152,6 +152,7 @@ const ROUTES={
   professions:{panel:'professions',title:'Guild professions',label:'Professions',eyebrow:'SKILLED HANDS',description:'Find the guild member who knows just how to make it.'},
   tools:{panel:'tools',title:'Tools',label:'Tools',eyebrow:'',description:''},
   recipes:{panel:'recipes',title:'The guild recipe book',label:'Recipe book',eyebrow:'A SHARED BOOK OF KNOW-HOW',description:'Explore learned recipes and the guild crafters who have been observed knowing them.'},
+  newspaper:{panel:'newspaper',title:'Weekly newspaper',label:'Weekly newspaper',eyebrow:'FRESH FROM THE PRESS',description:'Guild news, workshop highlights and dates for the diary.'},
   history:{panel:'history',title:'The guild chronicle',label:'Guild chronicle',eyebrow:'EVERY ADVENTURE LEAVES A MARK',description:'Levels gained, skills improved, and new recipes discovered along the way.'},
   adventures:{panel:'adventures',title:'The quest board',label:'Quest board',eyebrow:'LEAVE NO ADVENTURER BEHIND',description:'Compare your party’s returned quest logs before heading out together.'},
 };
@@ -217,6 +218,7 @@ function activate(view,pane) {
   else if(bindingTimer)clearTimeout(bindingTimer);
   if(view==='admin-data'){if(!evidenceLoaded)loadEvidence();window.GuildAdventures?.admin();}
   if(view==='adventures')window.GuildAdventures?.load();
+  if(view==='newspaper')window.GuildNewspaper?.load();
   if(view==='history')window.GuildHall?.history();
   if(view==='gallery')window.GuildGallery?.load();
   if(view==='account')window.GuildAccount?.load();

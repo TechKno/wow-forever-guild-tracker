@@ -1,0 +1,41 @@
+.press-preview{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;margin:0 0 16px;background:var(--theme-surface,#fff6e3);border-block:1px solid var(--theme-border,#c1a470);color:var(--theme-ink,#3d2815);text-decoration:none}
+.press-preview strong{font:700 1.17rem Georgia,serif}
+.press-preview small{color:var(--theme-muted,#70583c);font-size:.9rem}
+.press-preview span{font-weight:700;margin-left:auto;color:var(--theme-gold,#793b18)}
+.press-preview:hover span{text-decoration:underline}
+@media(max-width:700px){.press-preview small{display:none}}
+#newspaper{--print:var(--theme-ink,#382317);--rule:var(--theme-strong-border,#987347);--faded:var(--theme-muted,#765537);--accent:var(--theme-gold,#833b25);color:var(--print);min-width:0;overflow-wrap:anywhere}
+#newspaper .press-nav,#newspaper .press-dateline{display:flex;gap:.6rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#newspaper .press-nav{margin-bottom:15px}
+#newspaper .press-nav select{width:auto;max-width:100%;border:1px solid var(--rule);background:var(--theme-surface,#fff9ec);color:inherit;border-radius:7px;padding:10px;font:inherit}
+#newspaper .press-paper{background:linear-gradient(115deg,#ba85330e,transparent 42%,#ba853312),var(--theme-surface,#fcf3dc);color:var(--print);padding:clamp(15px,3.3vw,50px);border:1px solid var(--rule);border-radius:5px;box-shadow:0 8px 22px #331c1015}
+#newspaper .press-paper header{display:block;text-align:center;border-top:4px double var(--rule);padding-top:14px}
+#newspaper .press-kicker,#newspaper .press-dateline{letter-spacing:.1em;text-transform:uppercase;font-size:.76rem;font-weight:700;color:var(--faded)}
+#newspaper .press-paper h2{color:var(--print);font:700 clamp(2.25rem,6vw,5.7rem)/1.05 Georgia,serif;letter-spacing:-.045em;margin:10px auto 18px}
+#newspaper .press-dateline{padding:10px 0;border-block:1px solid var(--rule)}
+#newspaper .press-lead{display:grid;grid-template-columns:1.25fr 1fr;align-items:center;gap:18px;padding:22px 0;border-bottom:4px double var(--rule)}
+#newspaper h3{color:var(--print);font:700 1.5rem/1.1 Georgia,serif;letter-spacing:-.02em;margin:0 0 10px}
+#newspaper .press-lead h3{font-size:clamp(1.7rem,3.5vw,3rem);font-style:italic}
+#newspaper .press-lead p{color:var(--print);font:1.13rem/1.4 Georgia,serif}
+#newspaper .press-columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:22px 0}
+#newspaper .press-columns>div{padding-inline:18px;border-left:1px solid var(--rule)}
+#newspaper .press-columns>div:first-child{border:0;padding-left:0}
+#newspaper .press-columns>div:last-child{padding-right:0}
+#newspaper section+section{padding-top:20px;margin-top:18px;border-top:1px solid var(--rule)}
+#newspaper sup{margin-left:8px;font:600 .82rem system-ui;color:var(--accent)}
+#newspaper .ink-entry{border-top:1px dotted var(--rule);padding:10px 0;line-height:1.4;font-family:Georgia,serif}
+#newspaper :is(p,small,time,.press-end){color:var(--faded);font:400 .9rem/1.5 system-ui;margin:4px 0}
+#newspaper time{float:right;font-size:.78rem;margin:0 0 4px 10px}
+#newspaper .press-end{border-top:4px double var(--rule);padding-top:14px}
+#newspaper a{font-weight:700;color:var(--accent);text-decoration:underline}
+@media(max-width:1050px){#newspaper .press-columns,#newspaper .press-lead{grid-template-columns:1fr}#newspaper .press-columns>div{border-left:0;padding:0}#newspaper .press-columns>div+div{border-top:1px solid var(--rule);margin-top:18px;padding-top:18px}}
+@media(max-width:560px){#newspaper .press-nav label{order:-1;width:100%;text-align:center}#newspaper .press-dateline{justify-content:center}}
+
+#newspaper .press-editor{padding:16px 20px;border:1px solid var(--rule);border-radius:3px;background:var(--theme-raised,#f6e8cc)}
+#newspaper .press-editor blockquote{color:var(--print);font:italic 1.13rem/1.4 Georgia,serif;margin:8px 0}
+#newspaper .press-editor b{display:block;text-align:right;font:700 italic 1.12rem Georgia,serif;color:var(--accent)}
+#newspaper .press-columns section>p{color:var(--print);font:1.04rem/1.55 Georgia,serif;margin:8px 0 12px}
+#newspaper .press-columns>div:only-child{grid-column:1/-1}
+#newspaper .press-columns:has(>div:nth-child(2):last-child){grid-template-columns:1fr 1fr}
+#newspaper .press-columns h3{color:var(--accent)}
+@media(max-width:1050px){#newspaper .press-columns:has(>div:nth-child(2):last-child){grid-template-columns:1fr}}

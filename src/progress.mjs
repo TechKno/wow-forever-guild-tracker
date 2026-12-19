@@ -189,6 +189,7 @@ export async function maintain(env){
     env.DB.prepare("DELETE FROM discord_outbox WHERE status<>'pending' AND created_at<?").bind(new Date(Date.now()-30*86400000).toISOString()),
     env.DB.prepare('DELETE FROM api_cache WHERE expires<?').bind(Math.floor(Date.now()/1000)-86400),
     env.DB.prepare('DELETE FROM oauth_states WHERE expires<?').bind(Math.floor(Date.now()/1000)),
+    env.DB.prepare("DELETE FROM availability_polls WHERE COALESCE(closed_at,(SELECT e.created_at FROM availability_results r JOIN events e ON e.id=r.event_id WHERE r.poll_id=availability_polls.id),expires_at)<?").bind(new Date(Date.now()-30*86400000).toISOString()),
     env.DB.prepare('DELETE FROM snapshots WHERE observed_at<?').bind(new Date(Date.now()-90*86400000).toISOString()),
     env.DB.prepare('DELETE FROM activity WHERE observed_at<?').bind(new Date(Date.now()-365*86400000).toISOString()),
     env.DB.prepare("DELETE FROM site_daily_traffic WHERE day<date('now','-89 days')"),
