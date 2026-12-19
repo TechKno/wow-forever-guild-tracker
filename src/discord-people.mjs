@@ -107,7 +107,15 @@ export async function memberDirectory(env,user,directory=null,rolePreferences=nu
 export async function refreshOneDiscordProfile(env){
   if(!await discordReady(env))return {processed:false};
   const pause=await state(env,'discord_pause');if(pause?.until>epoch())return {processed:false,paused:true};
-  const config=await discordConfig(env),[providers,active,profiles]=await Promise.all([
+  const config=await discordConfig(env);
+  // Only load the full directory if a possible identity is missing or due.
+  // Resolve eligibility below before contacting Discord as before.
+  const pending=await env.DB.prepare(`SELECT 1 FROM (
+      SELECT discord_id FROM discord_links UNION ALL SELECT discord_id FROM admin_discord_mappings
+    ) candidate LEFT JOIN discord_profiles p ON p.guild_id=? AND p.discord_id=candidate.discord_id
+    WHERE p.next_at IS NULL OR p.next_at<=? LIMIT 1`).bind(config.guild_id,epoch()).first();
+  if(!pending)return {processed:false};
+  const [providers,active,profiles]=await Promise.all([
     verifiedRows(env),activeManualMappings(env),env.DB.prepare('SELECT * FROM discord_profiles WHERE guild_id=? ORDER BY next_at,discord_id').bind(config.guild_id).all()
   ]);
   const manual=await displayManualMappings(env,providers,active);

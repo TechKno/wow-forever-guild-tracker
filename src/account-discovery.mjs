@@ -3,11 +3,18 @@ const epoch=()=>Math.floor(Date.now()/1000);
 
 // Ownership comes only from a recent authenticated account reply. The public
 // guild roster supplies membership; it cannot identify an account by itself.
-export async function discoverRosterAccounts(env){
+export async function discoverRosterAccounts(env,{scheduled=false}={}){
   const now=epoch();
   await env.DB.prepare('DELETE FROM account_character_ownership WHERE expires_at<=?').bind(now).run();
-  const sync=await env.DB.prepare('SELECT published FROM sync WHERE id=1').first();
+  // Only skip redundant scheduled matching. Expiry cleanup above and all
+  // request-time membership checks still run. Concurrent changes produce a
+  // different revision, so the next tick will see them.
+  const sync=await env.DB.prepare(`SELECT s.published,r.value revision,j.value checkpoint FROM sync s
+    LEFT JOIN state r ON r.key='account_ownership_revision'
+    LEFT JOIN state j ON j.key='account_discovery_checkpoint' WHERE s.id=1`).first();
   if(!sync?.published)return {linked:0,queued:0};
+  const last=scheduled&&sync.checkpoint?JSON.parse(sync.checkpoint):null;
+  if(last?.generation===sync.published&&last.revision===sync.revision&&last.until>now)return {linked:0,queued:0};
   const linked=await env.DB.prepare(`INSERT INTO character_links(character_id,user_id,verified_at,show_as_alt)
     SELECT a.character_id,a.user_id,strftime('%Y-%m-%dT%H:%M:%fZ',a.checked_at,'unixepoch'),1
     FROM account_character_ownership a JOIN users u ON u.id=a.user_id
@@ -44,6 +51,8 @@ export async function discoverRosterAccounts(env){
   }
   statements.push(env.DB.prepare(`INSERT INTO state(key,value) SELECT 'account_discovery_seen_roster',?
     WHERE EXISTS(SELECT 1 FROM sync WHERE id=1 AND published=?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`).bind(JSON.stringify(ids),sync.published));
+  if(scheduled)statements.push(env.DB.prepare("INSERT OR REPLACE INTO state(key,value) VALUES('account_discovery_checkpoint',?)")
+    .bind(JSON.stringify({generation:sync.published,revision:sync.revision,until:now+900})));
   const results=await env.DB.batch(statements);
   return {linked:linked.results.length,queued:arrivals.length?Number(results[0]?.meta?.changes??results[0]?.changes??0):0};
 }

@@ -325,7 +325,7 @@ async function refreshCharacter(env,row) {
     }
   }
   const result=profileError?'profile_unavailable':detailAttempted?(data.professions_status==='verified'?'details_refreshed':'details_unavailable'):'activity_checked';
-  const savedLevel=await env.DB.prepare("SELECT MAX(json_extract(data,'$.level')) level FROM snapshots WHERE character_id=? AND json_type(data,'$.level')='integer'").bind(member.id).first();
+  const savedLevel=await env.DB.prepare("SELECT json_extract(data,'$.level') level FROM snapshots WHERE character_id=? AND json_type(data,'$.level')='integer' ORDER BY json_extract(data,'$.level') DESC LIMIT 1").bind(member.id).first();
   const validLevel=value=>Number.isSafeInteger(value)&&value>0?value:0;
   const beforeLevel=Math.max(validLevel(savedLevel?.level),prior?.profile_at||prior?.profile_status==='verified'?validLevel(prior?.profile?.level):0);
   const afterLevel=data.profile_status==='verified'?Math.max(beforeLevel,validLevel(member.level),validLevel(data.profile?.level)):0;
@@ -424,9 +424,16 @@ export async function tick(env) {
     if(await state(env,'blizzard_cooldown')>epoch())return;
     const current=await env.DB.prepare('SELECT * FROM sync WHERE id=1').first();
     if(!current.published)return;
-    await env.DB.prepare(`INSERT OR IGNORE INTO character_refresh(character_id) SELECT character_id FROM verified_membership WHERE generation=?`).bind(current.published).run();
-    const row=await env.DB.prepare(`SELECT q.*,m.data roster,c.data details FROM character_refresh q JOIN verified_membership m ON m.character_id=q.character_id AND m.generation=?
-      LEFT JOIN characters c ON c.id=q.character_id WHERE q.next_at<=? ORDER BY q.next_at,COALESCE(q.last_attempt,''),m.slug LIMIT 1`).bind(current.published,epoch()).first();
+    // Publication and new profile proofs seed the queue directly. Repair gaps once
+    // per generation instead of attempting to insert the whole roster every minute.
+    if(await state(env,'refresh_queue_generation')!==current.published){
+      await env.DB.prepare('INSERT OR IGNORE INTO character_refresh(character_id) SELECT character_id FROM verified_membership WHERE generation=?').bind(current.published).run();
+      await saveState(env,'refresh_queue_generation',current.published);
+    }
+    const row=await env.DB.prepare(`SELECT q.*,
+      (SELECT m.data FROM verified_membership m WHERE m.character_id=q.character_id AND m.generation=?) roster,c.data details
+      FROM character_refresh q LEFT JOIN characters c ON c.id=q.character_id
+      WHERE q.next_at<=? AND roster IS NOT NULL ORDER BY q.next_at,COALESCE(q.last_attempt,''),json_extract(roster,'$.slug') LIMIT 1`).bind(current.published,epoch()).first();
     const lastProofJob=await state(env,'profile_membership_last_check');
     const rechecked=!row||!lastProofJob||epoch()-lastProofJob>=120?await recheckOneProfileMember(env):null;
     if(rechecked)await saveState(env,'profile_membership_last_check',epoch());

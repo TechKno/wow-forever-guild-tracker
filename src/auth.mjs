@@ -48,9 +48,15 @@ export async function battleNetIdentity(accessToken) {
   return {subject, subjectHash: await digest('https://oauth.battle.net|'+subject), battleTag};
 }
 export async function linkedCharacters(env,userId){
-  const result=await env.DB.prepare(`SELECT m.data,c.data details,l.show_as_alt FROM character_links l JOIN verified_membership m ON m.character_id=l.character_id
-    JOIN sync s ON m.generation=s.published LEFT JOIN characters c ON c.id=m.character_id WHERE s.id=1 AND l.user_id=? ORDER BY m.slug`).bind(userId).all();
-  return result.results.map(row=>{const roster=JSON.parse(row.data),view=mergeMember(roster,row.details?JSON.parse(row.details):{});return {...roster,level:view.level,level_source:view.level_source,level_observed_at:view.level_observed_at,show_as_alt:Boolean(row.show_as_alt)};});
+  const result=await env.DB.prepare(`SELECT
+    (SELECT m.data FROM verified_membership m WHERE m.character_id=l.character_id AND m.generation=(SELECT published FROM sync WHERE id=1)) roster,
+    c.data details,l.show_as_alt FROM character_links l LEFT JOIN characters c ON c.id=l.character_id
+    WHERE l.user_id=?`).bind(userId).all();
+  // Verify against the current published roster and unexpired profile proofs on every request.
+  return result.results.filter(row=>row.roster).map(row=>{
+    const roster=JSON.parse(row.roster),view=mergeMember(roster,row.details?JSON.parse(row.details):{});
+    return {...roster,level:view.level,level_source:view.level_source,level_observed_at:view.level_observed_at,show_as_alt:Boolean(row.show_as_alt)};
+  }).sort((a,b)=>a.slug<b.slug?-1:a.slug>b.slug?1:0);
 }
 export async function currentUser(request,env){
   const raw=cookie(request,'__Host-wv_session');
@@ -154,6 +160,8 @@ export async function prepareAccountSync(env,user,accessToken,{maxProfiles=8,che
   if(owned.length>100)throw new WebError('More than 100 guild characters require review');
   const preferences=new Map(previous.results.map(r=>[r.character_id,r.show_as_alt]));
   const statements=[env.DB.prepare('DELETE FROM profile_members WHERE user_id=? AND character_id NOT IN (SELECT value FROM json_each(?))').bind(user.id,JSON.stringify(owned)),env.DB.prepare('DELETE FROM character_links WHERE user_id=?').bind(user.id)];
+  // Invalidate scheduled discovery atomically with the authenticated ownership list.
+  statements.push(env.DB.prepare("INSERT OR REPLACE INTO state(key,value) VALUES('account_ownership_revision',json_quote(lower(hex(randomblob(16)))))"));
   const ownershipAt=Math.floor(Date.parse(created)/1000);
   statements.push(env.DB.prepare('DELETE FROM account_character_ownership WHERE user_id=?').bind(user.id));
   statements.push(env.DB.prepare(`INSERT INTO account_character_ownership(character_id,user_id,checked_at,expires_at)

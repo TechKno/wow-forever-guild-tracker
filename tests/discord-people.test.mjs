@@ -235,3 +235,20 @@ test('the admin mapping renderer displays the escaped name before the secondary 
   assert(target.innerHTML.includes('DISCORD MEMBER'));assert(target.innerHTML.includes('<strong>&lt;img'));assert(!target.innerHTML.includes('<img'));assert(target.innerHTML.includes('<br><code>'+A+'</code>'));
   assert(target.innerHTML.indexOf('&lt;img')<target.innerHTML.indexOf(A));
 });
+
+test('idle profile refresh skips the directory until a mapped member is due',async()=>{
+  const f=await fixture();
+  await cacheDiscordProfile(f.env,A,guildMember(A));await cacheDiscordProfile(f.env,B,guildMember(B));
+  const queries=[],prepare=f.DB.prepare,original=globalThis.fetch,calls=[];
+  f.DB.prepare=sql=>{queries.push(sql);return prepare(sql);};
+  globalThis.fetch=async url=>{calls.push(new URL(url).pathname);return Response.json(guildMember(B));};
+  try{
+    assert.equal((await refreshOneDiscordProfile(f.env)).processed,false);
+    assert(!queries.some(sql=>sql.includes('verified_membership')));
+    assert.equal(calls.length,0);
+    await f.DB.prepare('UPDATE discord_profiles SET next_at=0 WHERE discord_id=?').bind(B).run();
+    assert.equal((await refreshOneDiscordProfile(f.env)).processed,true);
+    assert(queries.some(sql=>sql.includes('verified_membership')));
+    assert.equal(calls.length,1);assert(calls[0].endsWith('/members/'+B));
+  }finally{globalThis.fetch=original;}
+});

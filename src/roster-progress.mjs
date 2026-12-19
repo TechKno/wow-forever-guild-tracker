@@ -8,8 +8,10 @@ export function rosterProgressStatements(env,{generation,previous,owner,observed
     SELECT n.character_id,json_extract(n.data,'$.name') name,${level('n.data','$.level')} returned_level,
       MAX(${level('o.data','$.level')},
         CASE WHEN json_extract(c.data,'$.profile_at') IS NOT NULL OR json_extract(c.data,'$.profile_status')='verified' THEN ${level('c.data','$.profile.level')} ELSE 0 END,
-        COALESCE((SELECT MAX(${level('h.data','$.level')}) FROM snapshots h WHERE h.character_id=n.character_id),0)) previous_level,
-      EXISTS(SELECT 1 FROM snapshots h WHERE h.character_id=n.character_id AND ${level('h.data','$.level')}>0) saved_level
+        COALESCE((SELECT json_extract(h.data,'$.level') FROM snapshots h WHERE h.character_id=n.character_id
+          AND json_type(h.data,'$.level')='integer' AND json_extract(h.data,'$.level')>0
+          ORDER BY json_extract(h.data,'$.level') DESC LIMIT 1),0)) previous_level,
+      EXISTS(SELECT 1 FROM snapshots h WHERE h.character_id=n.character_id AND json_type(h.data,'$.level')='integer' AND json_extract(h.data,'$.level')>0) saved_level
     FROM membership n LEFT JOIN membership o ON o.character_id=n.character_id AND o.generation=?
       LEFT JOIN characters c ON c.id=n.character_id
     WHERE n.generation=? AND EXISTS(SELECT 1 FROM sync WHERE id=1 AND lease=? AND generation=? AND phase='stage')

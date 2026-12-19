@@ -57,3 +57,23 @@ test('an older cached owner cannot replace a newer verified association',async()
   assert.equal((await discoverRosterAccounts(f.env)).linked,0);
   assert.equal((await f.DB.prepare('SELECT user_id FROM character_links WHERE character_id=203').first()).user_id,'other');
 });
+
+test('scheduled discovery skips stable matches but still expires proofs and wakes for a new roster or ownership revision',async()=>{
+  const f=await fixture(),run=()=>discoverRosterAccounts(f.env,{scheduled:true});
+  await run();
+  const queries=[],prepare=f.DB.prepare;
+  f.DB.prepare=sql=>{queries.push(sql);return prepare(sql);};
+  await f.DB.prepare("INSERT INTO account_character_ownership VALUES(801,'owner',?,?)").bind(f.now-90000,f.now-1).run();
+  assert.deepEqual(await run(),{linked:0,queued:0});
+  assert(!queries.some(sql=>/FROM membership m|INTO character_links/.test(sql)));
+  assert.equal(await f.DB.prepare('SELECT 1 FROM account_character_ownership WHERE character_id=801').first(),null);
+  await f.add(203);
+  f.DB.raw.exec("UPDATE membership SET generation='next'; UPDATE sync SET published='next'");
+  assert.equal((await run()).linked,1);
+  f.DB.raw.exec("DELETE FROM character_links WHERE character_id=203; INSERT INTO state VALUES('account_ownership_revision',json_quote('new-proof'))");
+  assert.equal((await run()).linked,1);
+  f.DB.raw.exec("UPDATE state SET value=json_set(value,'$.until',0) WHERE key='account_discovery_checkpoint'");
+  queries.length=0;
+  await run();
+  assert(queries.some(sql=>/INSERT INTO character_links/.test(sql)));
+});

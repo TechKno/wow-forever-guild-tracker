@@ -214,7 +214,7 @@ export default {
     ctx.waitUntil((async()=>{
       await ensureDeploymentIdentity(env);
       await tick(env);
-      await discoverRosterAccounts(env);
+      await discoverRosterAccounts(env,{scheduled:true});
       await refreshOneAccount(env);
       const job=await env.DB.prepare('SELECT phase,next_at FROM sync WHERE id=1').first();
       if(job.phase==='roster'&&job.next_at>Math.floor(Date.now()/1000))await hydrateOneRecipe(env);

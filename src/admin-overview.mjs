@@ -25,7 +25,7 @@ export function syncHistoryStatements(env,{generation,previous,owner,observedAt,
       .bind(generation,observedAt,completedAt,Number.isFinite(duration)?duration:0,generation,
         previous||'',generation,previous||'',previous||'',previous||'',generation,
         generation,generation,previous||'',generation,previous||'',owner,generation),
-    env.DB.prepare(`DELETE FROM roster_imports WHERE generation NOT IN (SELECT generation FROM roster_imports ORDER BY completed_at DESC,generation DESC LIMIT 100)
+    env.DB.prepare(`DELETE FROM roster_imports WHERE rowid IN (SELECT rowid FROM roster_imports ORDER BY completed_at DESC,generation DESC LIMIT -1 OFFSET 100)
       AND EXISTS(SELECT 1 FROM sync WHERE id=1 AND lease=? AND generation=? AND phase='stage')`).bind(owner,generation)
   ];
 }

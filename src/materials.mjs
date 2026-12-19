@@ -61,8 +61,9 @@ export async function recipeBindings(env,value){
 export async function hydrateOneRecipe(env){
   const paused=await state(env,'blizzard_cooldown');if(paused>epoch())return {processed:null,paused_until:paused};
   const known=await knownRecipes(env,false);
-  const rows=await env.DB.prepare('SELECT id,expires FROM recipe_details').all();
-  const current=new Map(rows.results.map(r=>[r.id,r.expires]));
+  const rows=await env.DB.prepare('SELECT expiries FROM recipe_cache_parts').all();
+  const current=new Map();
+  for(const row of rows.results)for(const [id,expires] of Object.entries(JSON.parse(row.expiries)))current.set(Number(id),expires);
   const missing=[...known.keys()].find(id=>!current.has(id)||current.get(id)<=epoch());
   if(missing!==undefined)await loadRecipe(env,missing,known);
   return {processed:missing??null,remaining:[...known.keys()].filter(id=>!current.has(id)||current.get(id)<=epoch()).length-(missing!==undefined?1:0),total:known.size};

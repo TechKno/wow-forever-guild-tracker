@@ -140,3 +140,11 @@ The build regenerates public files from the branding templates, so customise `gu
 The database is bound to its guild name, slug, region and ruleset. Reusing it for another guild or ruleset fails closed. Create a fresh D1 database and separate Worker for another guild. For an origin-only change, retain the guild identity, update routes and registered callbacks, rebuild and redeploy.
 
 Rotate credentials by replacing their Cloudflare secrets and deploying. Keep secrets out of `guild.config.json`, `wrangler.example.jsonc`, committed environment files, build arguments and screenshots. If a secret was exposed, invalidating the old provider credential is necessary; changing its storage type alone does not invalidate an older copy.
+
+## Keeping D1 usage low
+
+Apply migration `0039_reduce_d1_reads.sql` before deploying the updated Worker. It indexes recorded levels, roster membership and import history. It also copies the recipe expiry and item binding information into 16 small groups. SQLite triggers keep these in sync with `recipe_details` within the same transaction. A Worker rollback can leave these additions in place.
+
+The scheduler still runs every minute. It skips the full Discord directory when no profile is missing or due. It repeats account matching on a newly published roster, a fresh authenticated ownership list or after 15 minutes. Ownership expiry and access checks remain independent of that schedule.
+
+Check [D1 usage](https://developers.cloudflare.com/d1/platform/pricing/) across the account and use [Query Insights](https://developers.cloudflare.com/d1/observability/find-expensive-queries/) to sort by total rows read. Compare a full UTC day after deployment with a similar day of traffic. Check writes too, since D1 counts index maintenance. Query text may contain private data, so share only redacted summaries.

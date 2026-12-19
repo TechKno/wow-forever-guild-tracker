@@ -15,10 +15,10 @@ export function validateRolePreferences(body){
 export async function currentRolePreferences(env){
   const rows=await env.DB.prepare(`SELECT r.character_id,r.tank,r.healer,r.damage,r.primary_role,r.updated_at
     FROM character_role_preferences r
-    JOIN character_links l ON l.character_id=r.character_id AND l.user_id=r.user_id
-    JOIN users u ON u.id=l.user_id
-    JOIN verified_membership m ON m.character_id=r.character_id AND m.generation=(SELECT published FROM sync WHERE id=1)
-    WHERE u.ownership_status='verified' AND u.ownership_checked>unixepoch()-86400 AND u.ownership_checked<=unixepoch()+60`).all();
+    CROSS JOIN character_links l ON l.character_id=r.character_id AND l.user_id=r.user_id
+    CROSS JOIN users u ON u.id=l.user_id
+    WHERE u.ownership_status='verified' AND u.ownership_checked>unixepoch()-86400 AND u.ownership_checked<=unixepoch()+60
+      AND EXISTS(SELECT 1 FROM verified_membership m WHERE m.character_id=r.character_id AND m.generation=(SELECT published FROM sync WHERE id=1))`).all();
   return new Map(rows.results.map(row=>[row.character_id,{
     preferred_roles:CHARACTER_ROLES.filter(role=>row[role.toLowerCase()]===1),
     primary_role:row.primary_role,role_preferences_updated_at:row.updated_at

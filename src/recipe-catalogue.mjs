@@ -10,8 +10,9 @@ function references(entries) {
 
 export async function recipeCatalogue(env) {
   const saved=await state(env,catalogueKey);
-  const rows=await env.DB.prepare("SELECT id,json_extract(data,'$.output') output FROM recipe_details WHERE json_type(data,'$.output.binding')='object'").all();
-  const outputs=new Map(rows.results.map(row=>[row.id,JSON.parse(row.output)]));
+  const rows=await env.DB.prepare('SELECT outputs FROM recipe_cache_parts').all();
+  const outputs=new Map();
+  for(const row of rows.results)for(const [id,output] of Object.entries(JSON.parse(row.outputs)))if(output)outputs.set(Number(id),output);
   return {recipes:(saved?.recipes||[]).map(recipe=>outputs.has(recipe.id)?{...recipe,output:outputs.get(recipe.id)}:recipe),observed_at:saved?.observed_at||null};
 }
 
