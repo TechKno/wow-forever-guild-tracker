@@ -20,7 +20,7 @@
     return `<fieldset class="signup-roles" data-event-choices="${esc(event.id)}" data-state="${mine?'confirmed':waiting?'waiting':'new'}">
       <legend>Which roles can you play?</legend><div class="signup-role-options">${options}</div>
       <label class="signup-priority" hidden>Preferred role<select data-role-primary aria-label="Preferred role for ${esc(event.title)}"></select></label>
-      <p class="subtle" aria-live="polite"></p></fieldset>
+      <p class="subtle" aria-live="polite"></p>${roles.includes('Tank')?'<small class="role-save-tip">Confirmed combat roles are added to this character’s profile. You can edit them in Members &amp; alts.</small>':''}</fieldset>
       <button type="button" class="button primary" data-event="${esc(event.id)}" data-action="join" data-signup-default disabled>${mine?'Update sign-up':'Join event'}</button>`;
   }
   function render(event,roles){

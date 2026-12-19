@@ -1,6 +1,6 @@
 import {eventGuideLines} from './event-templates.mjs';
 import {CONFIG} from './config.mjs';
-import {discordAPI,discordConfig,DeliveryError} from './discord.mjs';
+import {discordAPI,discordConfig,DeliveryError,dungeonPayload} from './discord.mjs';
 import {ORIGIN,digest} from './auth.mjs';
 import {activeManualMappings} from './admin-mappings.mjs';
 import {signupStatement,savedRoles,roleLimits,eventInactive,eventTargetStatement,eventCleanupStatement} from './events.mjs';
@@ -141,7 +141,7 @@ export function scheduledEventDescription(event,signups,announcement,queue=[]){
   const budget=1000-footer.length-6;
   const waiting=waitingText(event,queue,Math.min(315,budget-signupTable(event,signups,0).length));
   const table=signupTable(event,signups,budget-waiting.length);
-  const details=[...eventGuideLines(event),event.description].filter(Boolean).map(line=>safe(line)).join('\n');
+  const details=[event.description,...eventGuideLines(event)].filter(Boolean).map(line=>safe(line)).join('\n');
   const intro=details.slice(0,Math.max(0,budget-table.length-waiting.length)).replace(/[\uD800-\uDBFF\\]$/,'').trimEnd();
   return [intro,table,waiting,footer].filter(Boolean).join('\n\n');
 }
@@ -186,7 +186,16 @@ export async function syncOneScheduledEvent(env){
       'SELECT e.* FROM events e JOIN discord_events d ON d.event_id=e.id WHERE e.id=? AND d.discord_id=? AND d.signup_revision=? AND d.signup_lease_until=?'
     ).bind(event.id,row.discord_id,row.signup_revision,lease).first();
     if(eventInactive(current))return;
-    if(description!==live.description)await discordAPI(env,path,'PATCH',{description});
+    const patch=description===live.description?{}:{description};
+    if(event.edit_version>0){
+      const desired=dungeonPayload(event);
+      if(live.name!==desired.name)patch.name=desired.name;
+      if(live.entity_metadata?.location!==desired.entity_metadata.location)patch.entity_metadata=desired.entity_metadata;
+      if(live.status===1&&Date.parse(event.starts_at)>Date.now()&&Date.parse(live.scheduled_start_time)!==Date.parse(event.starts_at))
+        patch.scheduled_start_time=desired.scheduled_start_time;
+      if(Date.parse(live.scheduled_end_time)!==Date.parse(desired.scheduled_end_time))patch.scheduled_end_time=desired.scheduled_end_time;
+    }
+    if(Object.keys(patch).length)await discordAPI(env,path,'PATCH',patch);
     await env.DB.prepare('UPDATE discord_events SET synced_revision=?,signup_retry_at=0,signup_sync_error=NULL WHERE event_id=? AND discord_id=? AND signup_lease_until=?')
       .bind(row.signup_revision,event.id,row.discord_id,lease).run();
   }catch(error){
@@ -207,13 +216,13 @@ export function eventAnnouncement(event,signups,pending=[],scheduled=null,guild=
   const heading=[`**${cancelled?'CANCELLED · ':''}${safe(event.title)}**`,`${safe(event.kind)} · <t:${Math.floor(Date.parse(event.starts_at)/1000)}:F> · ${event.duration_minutes||120} minutes`,event.location?'Meet at '+safe(event.location):''].filter(Boolean).join('\n');
   const lines=[];
   if(pending.length)lines.push('**Awaiting confirmation:** '+pending.slice(0,3).map(s=>`${discordField(s.display_name,32)} (${discordField(s.result,24)})`).join(', ')+(pending.length>3?` +${pending.length-3} more`:''));
-  if(!cancelled)lines.push('',`React ${roles.map(r=>r.emoji+' '+r.role).join(' / ')} for every role you can play. One spot per player. All full? You’ll be queued for the first opening. Remove all your reactions to withdraw.`, 'Match your character with one-time '+CONFIG.discord.botName+' authorisation or ask a guild administrator to assign it. Unmatched reactions wait for confirmation.', 'Your website choices stay until you change your reactions. Updates may take a few minutes.');
+  if(!cancelled)lines.push('',`React ${roles.map(r=>r.emoji+' '+r.role).join(' / ')} for every role you can play. One spot per player. All full? You’ll be queued. Remove all your reactions to withdraw. Confirmed combat choices are saved to verified character profiles.`, 'Match your character with one-time '+CONFIG.discord.botName+' authorisation or ask a guild administrator to assign it. Unmatched reactions wait for confirmation.', 'Your website choices stay until you change your reactions. Updates may take a few minutes.');
   const footer=[scheduled?`Discord event: https://discord.com/events/${guild}/${scheduled}`:'',`Character choices and sign-ups: ${ORIGIN}/guild#events`,`Tracker event: ${event.id}`].filter(Boolean).join('\n');
   const tail=[...lines.filter(Boolean),footer].join('\n');
   const budget=2000-heading.length-tail.length-8;
   const minimum=signupTable(event,signups,0).length;
   const names=cancelled?'':waitingText(event,waiting,Math.min(520,Math.floor((budget-minimum)*.6)));
-  const details=[...eventGuideLines(event),event.description].filter(Boolean).map(line=>discordField(line,150)).join('\n');
+  const details=[event.description,...eventGuideLines(event)].filter(Boolean).map(line=>discordField(line,150)).join('\n');
   const table=signupTable(event,signups,budget-names.length-Math.min(details.length,200));
   const intro=details.slice(0,Math.max(0,budget-table.length-names.length)).replace(/[\uD800-\uDBFF\\]$/,'').trimEnd();
   return [heading,table,names,intro,tail].filter(Boolean).join('\n\n');

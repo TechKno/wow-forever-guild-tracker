@@ -247,7 +247,18 @@ document.addEventListener('keydown',event=>{
 window.addEventListener('resize',()=>{if(!navigationOpen||window.innerWidth>960)setNavigation(false);});
 window.addEventListener('hashchange',()=>activate(location.hash.slice(1)||'overview'));
 window.addEventListener('guild-hall-pane',event=>{if(ROUTES[currentView]?.panel==='hall'&&currentPane!==event.detail)activate('hall',event.detail);});
-window.addEventListener('guild-hall-data',event=>{const before=rosterExpansionKeys();overviewHall=memberVerified&&event.detail?event.detail:null;rosterDisplayGroups=memberVerified&&Array.isArray(event.detail?.display_groups)?event.detail.display_groups:[];preserveRosterExpansion(before);renderPrivateOverview();if(status)renderRoster();});
+window.addEventListener('guild-hall-data',event=>{
+  const before=rosterExpansionKeys();
+  if(memberVerified&&Array.isArray(event.detail?.directory)){
+    const current=new Map(event.detail.directory.filter(c=>Array.isArray(c.preferred_roles)).map(c=>[c.id,c]));
+    let changed=false;
+    members=members.map(m=>{
+      const c=current.get(m.id);if(!c||c.role_preferences_updated_at===m.role_preferences_updated_at)return m;
+      changed=true;return {...m,...rolePreference(c),role_preferences_updated_at:c.role_preferences_updated_at||null};
+    });
+    if(changed&&status){renderCompositions();refreshOpenMember();}
+  }
+  overviewHall=memberVerified&&event.detail?event.detail:null;rosterDisplayGroups=memberVerified&&Array.isArray(event.detail?.display_groups)?event.detail.display_groups:[];preserveRosterExpansion(before);renderPrivateOverview();if(status)renderRoster();});
 window.addEventListener('guild-member',event=>{const wasVerified=memberVerified;memberVerified=Boolean(event.detail?.verified);if(!memberVerified)overviewHall=null;renderPrivateOverview();if(memberVerified&&!wasVerified&&currentView==='overview')window.GuildHall?.load();if(memberVerified&&currentView==='hierarchy')window.GuildHall?.load();});
 
 function deriveRecipes() {

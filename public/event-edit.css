@@ -1,0 +1,37 @@
+.event-card .edit-launch{float:right;margin:0 0 .5rem .65rem;min-height:40px}
+.event-card .event-updated{display:block;color:var(--theme-muted,#694529);font-size:.83rem;margin:4px 0 10px}
+dialog.event-editor{padding:0;width:min(620px,calc(100vw - 24px));max-width:100%;max-height:92vh;max-height:92dvh;background:var(--theme-surface,#fff7e5);border:1px solid var(--theme-strong-border,#99733f);color:var(--theme-ink,#3e2717);border-radius:16px;box-shadow:0 20px 80px #120b0780;overflow:hidden}
+.event-editor::backdrop{background:#140d09ac}
+.event-editor form{display:flex;flex-direction:column;max-height:91vh;max-height:91dvh;margin:0}
+.event-editor header,.event-editor .edit-footer>div{display:flex;align-items:center;gap:.7rem;justify-content:space-between}
+.event-editor header,.event-editor .edit-footer{padding:13px 21px;background:var(--theme-raised,#f5e8c9);border-bottom:1px solid var(--theme-border,#d5bc8d)}
+.event-editor header h2{font:700 1.5rem Georgia,serif;color:inherit;margin:4px 0 0}
+.event-editor .edit-body{display:grid;gap:15px;padding:19px 22px;grid-template-columns:minmax(0,1fr);overflow:auto;overscroll-behavior:contain}
+.event-editor .edit-pair,.event-editor [data-counts],.event-editor .edit-levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:12px;align-items:end}
+.event-editor .edit-pair{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+.event-editor [data-counts],.event-editor .edit-levels{margin-top:12px}
+.event-editor [hidden],.event-editor [role=alert]:empty{display:none}
+.event-editor label{display:grid;gap:5px;font-size:.9rem;font-weight:600;min-width:0}
+.event-editor :is(input:not([type=checkbox]),textarea){box-sizing:border-box;display:block;width:100%;min-width:0;max-width:100%;min-height:43px;border:1px solid var(--theme-strong-border,#b5976d);background:var(--theme-raised,#fffdf7);border-radius:7px;padding:9px;font:400 1rem system-ui;color:inherit}
+.event-editor textarea{resize:vertical}
+.event-editor fieldset{border:1px solid var(--theme-border,#d5bc8d);border-radius:9px;min-width:0;padding:10px 14px}
+.event-editor legend,.event-editor summary{font-weight:700;color:var(--theme-gold,#744418)}
+.event-editor .edit-switch{display:flex;align-items:center;min-height:44px;gap:8px}
+.event-editor input[type=checkbox]{width:18px;height:18px;accent-color:var(--theme-green,#476b36)}
+.event-editor summary,.event-editor .edit-switch{cursor:pointer}
+.event-editor p{color:var(--theme-muted,#64503d);margin:6px 0;font:400 .87rem/1.45 system-ui}
+.event-editor .edit-footer{border-top:1px solid var(--theme-border,#d5bc8d);border-bottom:none}
+.event-editor .edit-footer>div{justify-content:flex-end}
+.event-editor [role=alert]{margin:0 0 10px;color:var(--theme-red,#912f22);font-weight:600}
+.event-editor .button{min-height:42px}
+@media(max-width:550px){.event-editor .edit-pair{grid-template-columns:1fr;gap:6px}.event-editor .edit-body,.event-editor header,.event-editor .edit-footer{padding:12px}.event-editor .edit-footer .button{flex:1;padding-inline:6px}.event-editor [data-counts],.event-editor .edit-levels{gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr))}.event-editor header h2{font-size:1.25rem}.event-editor .edit-body{gap:11px}}
+
+.event-card .event-picks,.event-card .role-tip{margin:.8rem 0;padding:12px 14px;border:1px solid var(--theme-border,#d5bc8d);border-radius:9px;background:var(--theme-raised,#f8edcf);font-size:.9rem;overflow-wrap:anywhere}
+.event-card .event-picks summary{font-weight:700;cursor:pointer;color:var(--theme-gold,#73401d);padding:3px 0}
+.event-card .event-picks>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:16px}
+.event-picks h5{font-size:1rem;margin:4px 0 9px}
+.event-card .event-picks p{font-size:.9rem;margin:9px 0}
+.event-card .event-picks small,.event-card .role-save-tip{display:block;color:var(--theme-muted,#624939);margin-top:5px;font-size:.85rem;line-height:1.45}
+.event-card .role-tip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:0}
+.event-card .role-tip a{color:var(--theme-gold,#704019);text-decoration:underline}
+.event-card .role-tip strong{color:var(--theme-green,#2f6135);margin-inline-end:5px}

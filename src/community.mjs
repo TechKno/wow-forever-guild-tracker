@@ -1,3 +1,4 @@
+import {editsAllEvents,editEvent} from './event-edit.mjs';
 import {resolvePoll,pollEventStatement} from './availability.mjs';
 import {GUILD} from './config.mjs';
 import {currentUser,requireMember,requireWrite,bodyJSON,ownCharacter,WebError,stamp} from './auth.mjs';
@@ -43,7 +44,7 @@ export async function sessionView(request,env){
 }
 export async function hallView(request,env){
   const user=await currentUser(request,env);requireMember(user);
-  const [requests,events,signups,directory,popular,targets,pendingReactions,craftPosts,queues]=await Promise.all([
+  const [requests,events,signups,directory,popular,targets,pendingReactions,craftPosts,queues,managesEvents]=await Promise.all([
     env.DB.prepare(`SELECT r.*,json_extract(m.data,'$.name') character_name,json_extract(cm.data,'$.name') crafter_name
       FROM requests r LEFT JOIN verified_membership m ON m.character_id=r.character_id AND m.generation=(SELECT published FROM sync WHERE id=1)
       LEFT JOIN users c ON c.id=r.crafter_id LEFT JOIN verified_membership cm ON cm.character_id=c.main_character_id AND cm.generation=(SELECT published FROM sync WHERE id=1)
@@ -69,14 +70,14 @@ export async function hallView(request,env){
     env.DB.prepare(`SELECT t.request_id,t.character_id,json_extract(m.data,'$.name') name FROM request_targets t LEFT JOIN verified_membership m ON m.character_id=t.character_id AND m.generation=(SELECT published FROM sync WHERE id=1) WHERE t.request_id IN (SELECT id FROM requests ORDER BY created_at DESC LIMIT 150)`).all(),
     env.DB.prepare("SELECT event_id,display_name,result,signature FROM discord_event_reactions r WHERE signature<>'' AND result NOT IN ('confirmed','removed') AND NOT EXISTS(SELECT 1 FROM event_waitlist_active q WHERE q.event_id=r.event_id AND q.user_id=r.user_id) ORDER BY first_seen LIMIT 100").all(),
     env.DB.prepare("SELECT o.reference_id request_id,o.status,o.last_error,p.guild_id,p.channel_id,p.message_id FROM discord_outbox o LEFT JOIN discord_craft_posts p ON p.request_id=o.reference_id WHERE o.kind='craft_post' AND o.reference_id IN (SELECT id FROM requests ORDER BY created_at DESC LIMIT 150)").all(),
-    waitingMembers(env,user.id)
+    waitingMembers(env,user.id),editsAllEvents(env,user)
   ]);
   const discordGuild=(await discordConfig(env)).guild_id,rolePreferences=await currentRolePreferences(env);
   const effectiveMains=effectivePlayerMains(directory.results);
   const characters=directory.results.map(d=>{const roster=JSON.parse(d.data),view=mergeMember(roster,d.details?JSON.parse(d.details):{}),isMain=effectiveMains.get(d.user_id)===d.character_id;return withRolePreferences({...roster,level:view.level,level_source:view.level_source,level_observed_at:view.level_observed_at,user_id:d.user_id,is_main:isMain,is_alt:Boolean(d.show_as_alt)&&!isMain,title:d.title||'',biography:d.biography||'',looking_for:d.looking_for||'',own:d.user_id===user.id},rolePreferences);});
   const people=await memberDirectory(env,user,characters,rolePreferences);
   return {discord_guild_id:discordGuild,popular:popular.results,requests:requests.results.map(r=>{const {materials_json,change_id,...safe}=r;const post=craftPosts.results.find(p=>p.request_id===r.id),active=['open','claimed'].includes(r.status);return {...safe,discord_message_url:active&&post?.message_id?`https://discord.com/channels/${post.guild_id}/${post.channel_id}/${post.message_id}`:null,discord_channel_status:!active||!post?null:post.status==='failed'?'failed':post.message_id?'posted':'pending',discord_channel_note:active&&post?.last_error?post.last_error:null,targets:targets.results.filter(t=>t.request_id===r.id).map(t=>({character_id:t.character_id,name:t.name||'Former guild character'})),asked_me:targets.results.some(t=>t.request_id===r.id&&user.characters.some(c=>c.id===t.character_id)),materials_preference:r.materials,materials:materials_json?JSON.parse(materials_json):null,own:r.owner_id===user.id,claimed_by_me:r.crafter_id===user.id};}),
-    events:events.results.map(e=>{const {template_json,...safe}=e;return {...safe,template_guidance:eventTemplateGuidance(e),discord_message_url:e.discord_message_id?`https://discord.com/channels/${discordGuild}/${e.discord_channel_id}/${e.discord_message_id}`:null,pending_reactions:pendingReactions.results.filter(p=>p.event_id===e.id).map(p=>({name:p.display_name,reason:p.result,roles:p.signature.split('|')})),role_limits:roleLimits(e),waitlist:queues.get(e.id)||[],own:e.owner_id===user.id,signups:signups.results.filter(s=>s.event_id===e.id).map(s=>{const {roles_json,...entry}=s;return {...entry,roles:savedRoles(s),own:s.user_id===user.id};})};}),
+    events:events.results.map(e=>{const {template_json,...safe}=e;return {...safe,template_guidance:eventTemplateGuidance(e),discord_message_url:e.discord_message_id?`https://discord.com/channels/${discordGuild}/${e.discord_channel_id}/${e.discord_message_id}`:null,pending_reactions:pendingReactions.results.filter(p=>p.event_id===e.id).map(p=>({name:p.display_name,reason:p.result,roles:p.signature.split('|')})),role_limits:roleLimits(e),waitlist:queues.get(e.id)||[],own:e.owner_id===user.id,can_edit:!eventInactive(e)&&(managesEvents||e.owner_id===user.id),signups:signups.results.filter(s=>s.event_id===e.id).map(s=>{const {roles_json,...entry}=s;return {...entry,roles:savedRoles(s),own:s.user_id===user.id};})};}),
     directory:characters,people,display_groups:rosterDisplayGroups(people)};
 }
 async function recipeName(env,id){
@@ -185,6 +186,11 @@ export async function mutateHall(request,env){
   const eventMatch=path.match(/^\/api\/hall\/events\/([a-f0-9-]{36})$/);
   if(eventMatch){
     const event=await env.DB.prepare('SELECT * FROM events WHERE id=?').bind(eventMatch[1]).first();if(!event)throw new WebError('Event not found',404);
+    if(body.action==='edit'){
+      const result=await editEvent(env,user,event,body);
+      if(result.edit_version!==event.edit_version)await advanceWaitlists(env,event.id);
+      return result;
+    }
     if(body.action==='cancel'||body.action==='remove'){
       if(event.owner_id!==user.id)throw new WebError('Only the host can cancel this event',403);
       if(event.status==='cancelled')return {message:'This event is already cancelled.'};

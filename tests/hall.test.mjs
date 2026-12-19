@@ -994,3 +994,109 @@ test('Discord summarises a long queue within both character limits and preserves
     assert.match(text,/\+\d+ more on the event board/);assert.ok(text.endsWith('Tracker event: '+event.id));
   }
 });
+
+test('event editing requires the host, a site administrator or a verified event editor, with CSRF and version checks',async()=>{
+  const f=await fixture(),e=await createEvent(f),path='/api/hall/events/'+e.id;
+  const edit=(u,version,title,options)=>worker.fetch(u.request(path,{action:'edit',edit_version:version,title},options),f.env);
+  const read=async u=>(await (await worker.fetch(u.request('/api/hall'),f.env)).json()).events[0];
+  assert.equal((await read(f.a)).can_edit,true);
+  assert.equal((await read(f.b)).can_edit,false);
+  assert.equal((await edit(f.b,0,'Unauthorised')).status,403);
+  assert.equal((await edit(f.a,0,'Denied forge',{csrf:'bad'})).status,403);
+  assert.equal((await edit(f.a,0,'Host updated title')).status,200);
+  f.env.ADMIN_USER_IDS=f.b.id;
+  assert.equal((await read(f.b)).can_edit,true);
+  assert.equal((await edit(f.b,0,'Stale edit')).status,409);
+  assert.equal((await edit(f.b,1,'Admin title')).status,200);
+  await f.DB.prepare('INSERT INTO event_editors(user_id) VALUES(?)').bind(f.c.id).run();
+  assert.equal((await read(f.c)).can_edit,true);
+  assert.equal((await worker.fetch(f.c.request('/api/admin/status'),f.env)).status,403);
+  assert.equal((await worker.fetch(f.c.request(path,{action:'cancel'}),f.env)).status,403);
+  assert.equal((await edit(f.c,2,'Editor title')).status,200);
+  const final=await read(f.a);
+  assert.equal(final.edit_version,3);assert.equal(final.title,'Editor title');assert.equal(final.own,true);
+  assert.equal((await worker.fetch(f.c.request(path,{action:'edit',edit_version:3,owner_id:f.c.id}),f.env)).status,400);
+  await f.DB.prepare('DELETE FROM event_editors').run();
+  assert.equal((await edit(f.c,3,'Revoked')).status,403);
+  await f.DB.prepare('INSERT INTO event_editors(user_id) VALUES(?)').bind(f.c.id).run();
+  await f.DB.prepare('DELETE FROM character_links WHERE user_id=?').bind(f.c.id).run();
+  assert.equal((await edit(f.c,3,'Departed')).status,403);
+  await worker.fetch(f.a.request(path,{action:'cancel'}),f.env);
+  assert.equal((await edit(f.a,3,'Too late')).status,409);
+});
+
+test('events edit in place, validate level guidance and publish updates to the original Discord resources',async()=>{
+  const f=await fixture(),event=await createEvent(f,{template_id:'deadmines'}),path='/api/hall/events/'+event.id;
+  const start=new Date(Date.now()+2*86400000).toISOString();
+  await withEventDiscord({},async state=>{
+    await flushDiscord(f.env);await syncOneScheduledEvent(f.env);
+    const scheduled=state.scheduled[0].id,message=state.message.id;
+    const response=await worker.fetch(f.a.request(path,{action:'edit',edit_version:0,title:'Later adventure',starts_at:start,location:'The fountain',
+      description:'Bring spare food',duration_minutes:180,capacity:6,role_limits:{Tank:1,Healer:1,Damage:4},minimum_level:17,recommended_level:{min:19,max:24}}),f.env);
+    assert.equal(response.status,200,await response.text());
+    await flushDiscord(f.env);await syncOneScheduledEvent(f.env);
+    const saved=await f.DB.prepare('SELECT * FROM events WHERE id=?').bind(event.id).first();
+    assert.equal(saved.owner_id,f.a.id);assert.equal(saved.template_id,'deadmines');assert.equal(saved.character_id,101);
+    assert.equal(JSON.parse(saved.template_json).minimum_level_source,'member');
+    assert.equal(state.scheduled.length,1);assert.equal(state.scheduled[0].id,scheduled);assert.equal(state.message.id,message);
+    assert.equal(state.scheduled[0].name,'Later adventure');assert.equal(state.scheduled[0].scheduled_start_time,start);
+    assert.equal(Date.parse(state.scheduled[0].scheduled_end_time),Date.parse(start)+180*60000);
+    assert.equal(state.scheduled[0].entity_metadata.location,'The fountain');
+    assert.match(state.scheduled[0].description,/Bring spare food/);assert.match(state.message.content,/Later adventure/);
+    assert.match(state.message.content,/The fountain/);assert.match(state.message.content,/Confirmed: 0\/6/);
+    assert.equal(state.calls.filter(c=>c.method==='DELETE').length,0);
+  });
+});
+
+test('capacity edits keep bookings and waiting roles safe and fill newly opened places',async()=>{
+  const f=await fixture(),e=await createEvent(f),path='/api/hall/events/'+e.id;
+  const post=async(u,data)=>(await worker.fetch(u.request(path,data),f.env)).status;
+  const edit=data=>post(f.a,{action:'edit',edit_version:0,...data});
+  assert.equal(await post(f.b,{action:'join',character_id:102,role:'Tank'}),200);
+  assert.equal(await post(f.c,{action:'waitlist',character_id:103,roles:['Tank']}),200);
+  assert.equal(await edit({capacity:4,role_limits:{Tank:0,Healer:1,Damage:3}}),409);
+  assert.equal(await edit({capacity:7,role_limits:{Tank:2,Healer:1,Damage:3}}),400);
+  assert.equal(await edit({recommended_level:{min:25,max:20}}),400);
+  assert.equal(await edit({starts_at:'2020-01-01T00:00:00.000Z'}),400);
+  assert.equal(await edit({capacity:6,role_limits:{Tank:2,Healer:1,Damage:3}}),200);
+  assert.equal(f.DB.raw.prepare('SELECT COUNT(*) AS n FROM event_signups').get().n,2);
+  assert.equal(f.DB.raw.prepare('SELECT COUNT(*) AS n FROM event_waitlist').get().n,0);
+  assert.equal(await post(f.a,{action:'edit',edit_version:1,capacity:1,role_limits:null}),409);
+  f.DB.raw.prepare("UPDATE events SET starts_at=datetime('now','-10 minutes')").run();
+  assert.equal(await post(f.a,{action:'edit',edit_version:1,starts_at:new Date(Date.now()+7200000).toISOString()}),409);
+  f.DB.raw.prepare("UPDATE events SET starts_at='2020-01-01T00:00:00Z'").run();
+  assert.equal(await post(f.a,{action:'edit',edit_version:1,title:'Old event'}),409);
+});
+
+test('confirmed roles extend only the verified character profile, preserving the chosen primary and later manual edits',async()=>{
+  const f=await fixture(),e=await createEvent(f),path='/api/hall/events/'+e.id;
+  const role=id=>f.DB.raw.prepare('SELECT * FROM character_role_preferences WHERE character_id=?').get(id);
+  const post=async(u,character_id,roles,action='join')=>(await worker.fetch(u.request(path,{action,character_id,roles}),f.env)).status;
+  assert.equal(await post(f.a,101,['Damage','Healer']),200);
+  assert.equal(role(101).primary_role,'Damage');assert.equal(role(101).healer,1);
+  assert.equal(await post(f.a,101,['Tank']),200);
+  assert.equal(role(101).tank,1);assert.equal(role(101).damage,1);assert.equal(role(101).primary_role,'Damage');
+  assert.equal(await post(f.b,102,['Tank']),409);assert.equal(role(102),undefined);
+  assert.equal(await post(f.b,102,['Tank'],'waitlist'),200);assert.equal(role(102),undefined);
+  assert.equal(await post(f.a,101,[],'leave'),200);assert.equal(role(102).primary_role,'Tank');
+  assert.equal(role(103),undefined);
+  await worker.fetch(f.b.request('/api/hall/roles',{character_id:102,preferred_roles:['Healer'],primary_role:'Healer'}),f.env);
+  assert.equal(role(102).primary_role,'Healer');assert.equal(role(102).tank,0);
+  assert.equal(await post(f.b,102,['Damage']),200);
+  assert.equal(role(102).primary_role,'Healer');assert.equal(role(102).tank,0);assert.equal(role(102).damage,1);
+  const social=await createEvent(f,{kind:'Roleplay'});
+  await signupStatement(f.env,social,f.c.id,103,'Social').run();
+  assert.equal(role(103),undefined);
+});
+
+test('a matched Discord signup adds roles once and unchanged reactions respect a subsequent profile edit',async()=>{
+  const f=await fixture(),e=await createEvent(f);
+  await link(f.DB,f.b.id,discordMembers.b,0,0);
+  await withEventDiscord({Healer:[{id:discordMembers.b}],Damage:[{id:discordMembers.b}]},async()=>{
+    await flushDiscord(f.env);await pollEvent(f,e);
+    const role=()=>f.DB.raw.prepare('SELECT * FROM character_role_preferences WHERE character_id=102').get();
+    assert.equal(role().healer,1);assert.equal(role().damage,1);
+    await worker.fetch(f.b.request('/api/hall/roles',{character_id:102,preferred_roles:[],primary_role:null}),f.env);
+    await pollEvent(f,e);assert.equal(role().primary_role,null);assert.equal(role().healer,0);assert.equal(role().damage,0);
+  });
+});
