@@ -5,7 +5,9 @@ const escapeHTML=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<
 const date=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'Not yet observed';
 let adminStatus=null,pendingAdminTab=false,pendingAdminView='admin',refreshCSRF='',refreshRequestVersion=0,refreshQueued=false,adminViewVersion=0;
 let members=[],recipes=[],status=null,evidenceLoaded=false,recipeLimit=60,refreshing=false;
-let catalogueRecipes=[],catalogueObservedAt=null;
+let catalogueRecipes=[],catalogueObservedAt=null,catalogueRequest=null,nextCatalogueCheck=0;
+let accessEnded=false,bindingTimer=null,bindingPauseUntil=0,bindingFailures=0;
+const bindingRetryAt=new Map();
 const recipeBindingData=new Map();
 let visibleBindingIds=[],recipeBindingBusy=false;
 const recipeSearchText=value=>String(value??'').replace(/[‘’]/g,"'").toLowerCase().trim();
@@ -106,7 +108,10 @@ function refreshDetails(member) {
   if(member.level_source==='character_profile'||member.level_source==='profile')rows.push(['Level source','Character profile']);
   if(member.profile_at&&checked!==member.profile_at)rows.push(['Previous successful profile check',date(member.profile_at)]);
   if(member.profile_source_updated_at)rows.push(['Blizzard profile timestamp',date(member.profile_source_updated_at)]);
-  if(member.profile_availability==='not_published')rows.push(['Profile availability','Not published by Blizzard']);
+  if(member.profile_availability==='not_published'){
+    rows.push(['Profile availability','Not published by Blizzard']);
+    if(member.profile_retry_at>Date.now()/1000)rows.push(['Next scheduled profile retry',date(member.profile_retry_at*1000)]);
+  }
   else if(member.profile_availability==='temporary_error')rows.push(['Profile availability','Temporarily unavailable']);
   if(member.activity_checked_at)rows.push(['Activity last checked',date(member.activity_checked_at)]);
   if(member.last_login_at)rows.push(['Blizzard activity marker',date(member.last_login_at)]);
@@ -115,6 +120,7 @@ function refreshDetails(member) {
 }
 
 function leaveGuild(){
+  accessEnded=true;clearTimeout(bindingTimer);
   window.dispatchEvent(new CustomEvent('guild-access-reset'));window.GuildArmory?.reset();window.GuildAccount?.reset();window.GuildAdminOverview?.reset();window.GuildHierarchy?.reset();window.GuildGallery?.reset();
   document.body.textContent='';window.location.replace('/');
 }
@@ -123,7 +129,11 @@ async function fetchJSON(path) {
   const response=await fetch(path,{cache:'no-store'});
   const result=await response.json();
   if(window.GuildAccess.check(response,result))throw new Error('Sign in to reopen the guildhall');
-  if(!response.ok) throw new Error(result.error||'The ledger is temporarily unavailable');
+  if(!response.ok){
+    const error=new Error(result.error||'The ledger is temporarily unavailable');
+    if(response.status===429)error.retryMs=Math.min(3600000,Math.max(60,Number(response.headers?.get('Retry-After'))||60)*1000);
+    throw error;
+  }
   return result;
 }
 const ROUTES={
@@ -202,6 +212,9 @@ function activate(view,pane) {
     window.GuildHall?.load();
   }
   if(view==='overview'){renderOverview();window.GuildHall?.load();}
+  if(status&&usesCatalogue())ensureCatalogue();
+  if(view==='recipes'&&status)renderRecipes();
+  else if(bindingTimer)clearTimeout(bindingTimer);
   if(view==='admin-data'){if(!evidenceLoaded)loadEvidence();window.GuildAdventures?.admin();}
   if(view==='adventures')window.GuildAdventures?.load();
   if(view==='history')window.GuildHall?.history();
@@ -243,7 +256,7 @@ function deriveRecipes() {
     if(!entry.crafters.some(c=>c.slug===member.slug)) entry.crafters.push({slug:member.slug,name:member.name,stale:!observed(member),at:member.professions_at});
   }
   recipes=[...map.values()].sort((a,b)=>a.name.localeCompare(b.name));
-  for(const recipe of recipes)if(recipe.output?.binding)recipeBindingData.set(recipe.id,recipe.output);
+  for(const recipe of recipes)if(recipe.output?.binding&&!recipeBindingData.has(recipe.id))rememberBinding(recipe.id,recipe.output);
 }
 function updateSummary() {
   const published=Boolean(status.sync?.published);
@@ -273,11 +286,14 @@ function updateSummary() {
   const selected=$('class-filter').value;
   $('class-filter').innerHTML=options.join('');
   if(classes.has(selected)) $('class-filter').value=selected;
+  updateRecipeProfessions();
+  renderCompositions();
+  renderStatus();
+}
+function updateRecipeProfessions(){
   const pSelected=$('recipe-profession').value;
   $('recipe-profession').innerHTML='<option value="">All professions</option>'+[...new Set(recipes.map(r=>r.profession))].sort().map(p=>`<option>${escapeHTML(p)}</option>`).join('');
   $('recipe-profession').value=pSelected;
-  renderCompositions();
-  renderStatus();
 }
 function renderCompositions() {
   const counts=new Map(),professionCounts={Primary:new Map(),Secondary:new Map(),Unknown:new Map()};
@@ -412,28 +428,92 @@ function characterProfessions(member) {
 function renderRecipes() {
   const query=recipeSearchText($('recipe-search').value),profession=$('recipe-profession').value;
   const list=recipes.filter(r=>(!profession||r.profession===profession)&&(!query||recipeSearchText(`${r.name} ${r.id} ${r.profession} ${r.crafters.map(c=>c.name).join(' ')}`).includes(query)));
-  $('recipe-coverage').textContent=catalogueObservedAt?'Blizzard profession catalogue checked '+date(catalogueObservedAt)+'. Crafters are listed when their learned recipe has been observed.':'Showing saved guild recipe observations while the Blizzard profession catalogue is unavailable.';
-  $('recipe-results').innerHTML=list.slice(0,recipeLimit).map(r=>`<article class="panel recipe-card"><span class="eyebrow gold">${escapeHTML(r.profession)}</span><h3>${escapeHTML(r.name)}</h3>${itemBindingWarning(recipeBindingData.get(r.id)?.binding)}${recipeBindingData.get(r.id)?.binding?.type?'':`<p class="subtle">${recipeBindingData.has(r.id)?'Item binding unavailable':'Checking item binding…'}</p>`}<p>Recipe #${r.id} · ${r.crafters.length} observed ${r.crafters.length===1?'crafter':'crafters'}</p>${r.crafters.map(c=>`<button class="crafter" data-member="${escapeHTML(c.slug)}" title="Observed ${escapeHTML(date(c.at))}${c.stale?'; last refresh unavailable':''}">${escapeHTML(c.name)}${c.stale?' · stale':''}</button>`).join('')}</article>`).join('');
+  $('recipe-coverage').textContent=catalogueRequest&&!catalogueObservedAt?'Loading the Blizzard profession catalogue…':catalogueObservedAt?'Blizzard profession catalogue checked '+date(catalogueObservedAt)+'. Crafters are listed when their learned recipe has been observed.':'Showing saved guild recipe observations while the Blizzard profession catalogue is unavailable.';
+  $('recipe-results').innerHTML=list.slice(0,recipeLimit).map(r=>`<article class="panel recipe-card"><span class="eyebrow gold">${escapeHTML(r.profession)}</span><h3>${escapeHTML(r.name)}</h3>${itemBindingWarning(recipeBindingData.get(r.id)?.binding)}${bindingLabel(r.id)}<p>Recipe #${r.id} · ${r.crafters.length} observed ${r.crafters.length===1?'crafter':'crafters'}</p>${r.crafters.map(c=>`<button class="crafter" data-member="${escapeHTML(c.slug)}" title="Observed ${escapeHTML(date(c.at))}${c.stale?'; last refresh unavailable':''}">${escapeHTML(c.name)}${c.stale?' · stale':''}</button>`).join('')}</article>`).join('');
   $('recipe-empty').hidden=list.length>0;
   $('more-recipes').hidden=list.length<=recipeLimit;
   visibleBindingIds=list.slice(0,recipeLimit).map(recipe=>recipe.id);
-  loadVisibleRecipeBindings();
+  if(currentView==='recipes')scheduleBindingCheck();
+}
+function usesCatalogue(){
+  return ['recipes','crafting','wishlists'].includes(currentView);
+}
+function ensureCatalogue(){
+  if(!status||!usesCatalogue()||Date.now()<nextCatalogueCheck)return;
+  if(catalogueRequest)return catalogueRequest;
+  catalogueRequest=(async()=>{
+    try{
+      const result=await fetchJSON('/api/recipes');
+      if(!Array.isArray(result.recipes)||!result.recipes.length)throw new Error('Catalogue unavailable');
+      catalogueRecipes=result.recipes;
+      catalogueObservedAt=result.observed_at;
+      // The catalogue is published once a day. Poll only while it is in use
+      // and due for replacement, keeping guild observations independent.
+      const due=Date.parse(catalogueObservedAt||'')+86400000;
+      nextCatalogueCheck=Number.isFinite(due)?Math.max(Date.now()+300000,Math.min(due,Date.now()+86400000)):Date.now()+300000;
+    }catch{
+      nextCatalogueCheck=Date.now()+60000;
+    }finally{
+      catalogueRequest=null;
+    }
+    if(accessEnded)return;
+    deriveRecipes();
+    updateRecipeProfessions();
+    if(currentView==='recipes')renderRecipes();
+    window.dispatchEvent(new CustomEvent('guild-catalogue'));
+  })();
+  return catalogueRequest;
+}
+function rememberBinding(id,output){
+  const binding=output?.binding;
+  if(binding?.type||binding?.status==='unreported'){
+    recipeBindingData.set(id,output);
+    bindingRetryAt.delete(id);
+  }else if(!recipeBindingData.has(id)&&!bindingRetryAt.has(id)){
+    // The server caches provider failures for up to 15 minutes.
+    bindingRetryAt.set(id,Date.now()+900000);
+  }
+}
+function bindingLabel(id){
+  if(recipeBindingData.get(id)?.binding?.type)return '';
+  if(recipeBindingData.has(id))return '<p class="subtle">Binding not reported by Blizzard</p>';
+  if(bindingRetryAt.has(id)||bindingPauseUntil>Date.now())return '<p class="subtle">Binding unavailable · will retry automatically</p>';
+  return '<p class="subtle">Checking item binding…</p>';
+}
+function scheduleBindingCheck(){
+  clearTimeout(bindingTimer);
+  if(accessEnded||document.hidden||currentView!=='recipes'||recipeBindingBusy||catalogueRequest)return;
+  const pending=visibleBindingIds.filter(id=>!recipeBindingData.has(id));
+  if(!pending.length)return;
+  const next=Math.max(bindingPauseUntil,Math.min(...pending.map(id=>bindingRetryAt.get(id)||0)));
+  if(next>Date.now())bindingTimer=setTimeout(scheduleBindingCheck,next-Date.now());
+  else void loadVisibleRecipeBindings();
 }
 async function loadVisibleRecipeBindings(){
-  if(recipeBindingBusy||currentView!=='recipes')return;
+  if(recipeBindingBusy||accessEnded||document.hidden||currentView!=='recipes'||catalogueRequest||bindingPauseUntil>Date.now())return;
+  const ids=visibleBindingIds.filter(id=>!recipeBindingData.has(id)&&(bindingRetryAt.get(id)||0)<=Date.now()).slice(0,4);
+  if(!ids.length)return;
   recipeBindingBusy=true;
   try{
-    while(currentView==='recipes'){
-      const ids=visibleBindingIds.filter(id=>!recipeBindingData.has(id)).slice(0,4);
-      if(!ids.length)break;
-      try{
-        const result=await fetchJSON('/api/recipe-bindings?ids='+ids.join(','));
-        for(const row of result.bindings||[])if(ids.includes(row.id))recipeBindingData.set(row.id,row.output||{});
-      }catch{/* A failed lookup never establishes an item's binding. */}
-      for(const id of ids)if(!recipeBindingData.has(id))recipeBindingData.set(id,{});
-      renderRecipes();
+    const result=await fetchJSON('/api/recipe-bindings?ids='+ids.join(','));
+    if(!Array.isArray(result.bindings))throw new Error('Incomplete binding lookup');
+    for(const id of ids){
+      const row=result.bindings.find(entry=>entry.id===id);
+      bindingRetryAt.delete(id);
+      if(row)rememberBinding(id,row.output);
+      else bindingRetryAt.set(id,Date.now()+60000);
     }
-  }finally{recipeBindingBusy=false;}
+    bindingFailures=0;
+    bindingPauseUntil=0;
+  }catch(error){
+    // A temporary failure must never become a completed lookup. Pause the
+    // whole queue so moving through the list cannot amplify a rate limit.
+    bindingFailures=Math.min(7,bindingFailures+1);
+    bindingPauseUntil=Date.now()+Math.max(error.retryMs||0,Math.min(300000,5000*2**(bindingFailures-1)));
+  }finally{
+    recipeBindingBusy=false;
+    if(!accessEnded&&currentView==='recipes'&&!document.hidden)renderRecipes();
+  }
 }
 function renderStatus() {
   if(!adminStatus)return;const status=adminStatus,s=status.sync,r=typeof status.refresh==='object'?status.refresh:{};
@@ -532,12 +612,12 @@ async function load(force=false) {
     if(changed) {
       const all=[];let cursor=0;const generation=latest.sync.published??null,revision=typeof latest.sync.membership_revision==='string'?latest.sync.membership_revision:null;
       do {const page=await fetchJSON('/api/members?cursor='+cursor+(generation?'&generation='+encodeURIComponent(generation):'')+(revision!==null?'&revision='+encodeURIComponent(revision):''));if(page.generation!==generation||revision!==null&&page.revision!==revision)throw new Error('Guild membership changed during loading; the next check will retry');all.push(...page.members);cursor=page.next;}while(cursor!==null);
-      try{const catalogue=await fetchJSON('/api/recipes');if(Array.isArray(catalogue.recipes)){catalogueRecipes=catalogue.recipes;catalogueObservedAt=catalogue.observed_at;}}catch{/* Saved recipes remain usable when the catalogue request fails. */}
-      status=latest;members=all;window.GuildHierarchy?.update(members);deriveRecipes();updateSummary();renderRoster();renderProfessions();renderRecipes();refreshOpenMember();
+      status=latest;members=all;window.GuildHierarchy?.update(members);deriveRecipes();updateSummary();renderRoster();renderProfessions();if(currentView==='recipes'){ensureCatalogue();renderRecipes();}refreshOpenMember();
       finishPendingCharacter();window.dispatchEvent(new CustomEvent('guild-data'));
       if(!$('status').hidden)await loadEvidence();
     } else {status=latest;renderFreshness();renderStatus();}
-  } catch(error) {$('notice').hidden=false;$('notice').textContent=error.message+'. Previously loaded data remains visible.';$('notice').classList.remove('ready');$('connection').textContent='Connection unavailable';}
+    if(usesCatalogue())await ensureCatalogue();
+  } catch(error) {if(accessEnded)return;$('notice').hidden=false;$('notice').textContent=error.message+'. Previously loaded data remains visible.';$('notice').classList.remove('ready');$('connection').textContent='Connection unavailable';}
   finally{refreshing=false;}
 }
 window.addEventListener('guild-admin',event=>{if(!event.detail){adminViewVersion++;refreshRequestVersion++;refreshCSRF='';refreshQueued=false;$('refresh-wow').hidden=true;$('refresh-wow').disabled=true;$('refresh-wow').textContent='↻ Refresh WoW data';$('refresh-wow-feedback').hidden=true;$('refresh-wow-feedback').textContent='';adminStatus=null;evidenceLoaded=false;$('evidence-body').innerHTML='';$('sync-details').innerHTML='';$('limits').innerHTML='';if(pendingAdminTab||!$('status').hidden||!$('admin').hidden)activate('roster');window.GuildAdminOverview?.reset();pendingAdminTab=false;}else if(pendingAdminTab){const target=pendingAdminView;pendingAdminTab=false;activate(target);}});
@@ -545,6 +625,6 @@ window.addEventListener('guild-member',event=>{const allowed=Boolean(event.detai
 const initialTab=location.hash.slice(1);activate(ROUTES[initialTab]||['hall','status'].includes(initialTab)?initialTab:'overview');
 function refreshVisiblePeople(){if(!document.hidden&&['roster','hierarchy','members'].includes(currentView))window.GuildHall?.load();}
 load();setInterval(()=>{if(!document.hidden){load();refreshVisiblePeople();}},60000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){load();refreshVisiblePeople();}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){load();refreshVisiblePeople();if(currentView==='recipes')renderRecipes();}});
 
 window.GuildCharacter={open:openCharacterById};

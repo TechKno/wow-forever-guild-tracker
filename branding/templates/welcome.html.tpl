@@ -13,7 +13,7 @@
   <meta property="og:url" content="{{SITE_ORIGIN}}/">
   <meta property="og:image" content="{{HERO_URL}}">
   <meta property="og:image:alt" content="A fantasy guildhall beneath mountains and stars.">
-  <link rel="icon" type="{{LOGO_TYPE}}" href="{{LOGO}}">
+  <link rel="icon" type="{{FAVICON_TYPE}}" href="{{FAVICON}}">
   <link rel="stylesheet" href="/welcome.css">
   <script src="/welcome.js" defer></script>
 <link rel="stylesheet" href="/brand.css"><link rel="stylesheet" href="/theme.css"></head>

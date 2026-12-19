@@ -277,9 +277,21 @@ async function refreshCharacter(env,row) {
     data.profile={class:label(profile.character_class)||member.class,race:label(profile.race)||member.race,level:Number.isSafeInteger(profile.level)?profile.level:member.level};
     data.profile_at=at;data.profile_status='verified';delete data.profile_error;
     data.profile_availability='published';delete data.profile_note;
+    delete data.unpublished_level;delete data.unpublished_attempts;delete data.profile_retry_at;delete data.profile_failures;
     const modified=Date.parse(observation.metadata?.last_modified||'');data.profile_source_updated_at=Number.isFinite(modified)?new Date(modified).toISOString():null;
     data.last_login_at=normalizeLogin(profile.last_login_timestamp);data.activity_checked_at=at;
   } catch(error) {profileError=error;failed('profile',error);delay=Math.max(boundedBackoff((schedule.failures||0)+1,error.status),error.retryAfter||0);
+    // Only slow down repeated 404s for low-level characters with no prior profile.
+    // A roster level change or a manual refresh can wake them before this deadline.
+    if(error.status===404&&!data.profile_at&&Number.isInteger(member.level)&&member.level>0&&member.level<10){
+      const attempts=data.unpublished_level===member.level?(data.unpublished_attempts||0)+1:1;
+      data.unpublished_attempts=Math.min(5,attempts);
+      data.unpublished_level=member.level;
+      delay=Math.max(delay,Math.min(12,2**(data.unpublished_attempts-1))*3600);
+    }else{
+      delete data.unpublished_level;delete data.unpublished_attempts;
+    }
+    data.profile_retry_at=now+delay;
     data.profile_availability=error.status===404?'not_published':'temporary_error';
     data.profile_note=error.status===404?(member.level<10?'Blizzard has not published this profile. Community testing finds Forever profiles appear from level 10 after logging out; this is not an official support guarantee. We will retry automatically.':'Blizzard returned no published profile for this guild character. A logout to character selection may allow its snapshot to publish; we will retry automatically.'):'The latest Blizzard check failed. Any previously observed profile is retained and will be retried.';
   }

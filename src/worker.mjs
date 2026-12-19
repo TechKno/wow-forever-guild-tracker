@@ -41,7 +41,11 @@ async function assetResponse(request,env,path,privateResponse){
   const target=new URL(request.url);target.pathname=path;
   const response=await env.ASSETS.fetch(new Request(target,request)),headers=new Headers(response.headers);
   for(const [key,value]of Object.entries(securityHeaders))headers.set(key,value);
-  headers.set('Cache-Control',privateResponse?'private, no-store':'no-store');
+  // Only exact public image routes can be cached. Never cache guild pages,
+  // authentication responses, or a missing asset that falls back to HTML.
+  const brandImage=!privateResponse&&response.ok&&publicAssets.has(path)&&path.startsWith('/assets/')&&
+    headers.get('Content-Type')?.startsWith('image/');
+  headers.set('Cache-Control',privateResponse?'private, no-store':brandImage?'public, max-age=86400':'no-store');
   if(privateResponse){const vary=headers.get('Vary');headers.set('Vary',vary&&!vary.split(',').some(v=>v.trim().toLowerCase()==='cookie')?vary+', Cookie':vary||'Cookie');}
   return new Response(response.body,{status:response.status,headers});
 }

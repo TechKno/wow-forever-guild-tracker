@@ -237,14 +237,15 @@
   async function loadMaterials(reset=false){
     loadCrafters(reset);clearTimeout(planTimer);const version=++planVersion;if(reset)componentChoices={};const recipe=recipeInput();
     if(!recipe){plan=null;el('craft-materials').innerHTML='<p class="subtle">Choose a recipe for automatic requirements, or enter the total materials manually below.</p>';el('manual-material-label').hidden=false;return;}
-    el('craft-materials').innerHTML='<p class="subtle">Checking recipe materials…</p>';
+    const knownWarning=itemBindingWarning(recipeBindingData.get(recipe.id)?.binding);
+    el('craft-materials').innerHTML=knownWarning+'<p class="subtle">Checking recipe materials…</p>';
     try{
       const crafts=Number(el('craft-form').elements.quantity.value)||1;
       const params=new URLSearchParams({crafts,expand:el('expand-components').checked?'1':'0',choices:JSON.stringify(componentChoices)});
-      const result=await fetchJSON('/api/recipe/'+recipe.id+'?'+params);if(version!==planVersion)return;plan=result;recipeBindingData.set(recipe.id,result.output||{});if(hall)renderRequests();
-      el('craft-materials').innerHTML=materialHTML(plan)+(plan.alternatives?.length?`<details class="component-choices"><summary>Choose component recipes</summary>${plan.alternatives.map(a=>`<label>${esc(a.item_name)}<select data-component="${a.item_id}"><option value="0" ${a.selected===0?'selected':''}>Provide as an item</option>${a.options.map(o=>`<option value="${o.id}" ${a.selected===o.id?'selected':''}>Craft: ${esc(o.name)} (makes ${o.yield})</option>`).join('')}</select></label>`).join('')}</details>`:'')+(plan.catalogue?`<p class="subtle">Verified material data: ${plan.catalogue.available} / ${plan.catalogue.total} catalogued recipes.</p>`:'');
+      const result=await fetchJSON('/api/recipe/'+recipe.id+'?'+params);if(version!==planVersion)return;plan=result;rememberBinding(recipe.id,result.output);if(hall)renderRequests();
+      el('craft-materials').innerHTML=(plan.status==='verified'&&plan.output?.binding?.type?'':knownWarning)+materialHTML(plan)+(plan.alternatives?.length?`<details class="component-choices"><summary>Choose component recipes</summary>${plan.alternatives.map(a=>`<label>${esc(a.item_name)}<select data-component="${a.item_id}"><option value="0" ${a.selected===0?'selected':''}>Provide as an item</option>${a.options.map(o=>`<option value="${o.id}" ${a.selected===o.id?'selected':''}>Craft: ${esc(o.name)} (makes ${o.yield})</option>`).join('')}</select></label>`).join('')}</details>`:'')+(plan.catalogue?`<p class="subtle">Verified material data: ${plan.catalogue.available} / ${plan.catalogue.total} catalogued recipes.</p>`:'');
       el('manual-material-label').hidden=plan.status==='verified';
-    }catch(error){if(version!==planVersion)return;plan=null;el('craft-materials').textContent=error.message;el('manual-material-label').hidden=false;}
+    }catch(error){if(version!==planVersion)return;plan=null;el('craft-materials').innerHTML=knownWarning+esc(error.message);el('manual-material-label').hidden=false;}
   }
   function updateCatalog(){
     el('known-recipes').innerHTML=recipes.map(r=>`<option value="${esc(r.name+' · #'+r.id)}"></option>`).join('');
@@ -278,7 +279,9 @@
       let data=Object.fromEntries(new FormData(form));let path='/api/hall/'+kind;
       if(kind==='craft'||kind==='learn'){
         path='/api/hall/requests';data.kind=kind;
-        const recipe=recipes.find(r=>`${r.name} · #${r.id}`===data.item_name)||recipes.find(r=>r.name.toLowerCase()===data.item_name.toLowerCase());
+        if(catalogueRequest)await catalogueRequest;
+        const search=recipeSearchText(data.item_name);
+        const recipe=recipes.find(r=>recipeSearchText(`${r.name} · #${r.id}`)===search)||recipes.find(r=>recipeSearchText(r.name)===search);
         data.recipe_id=recipe?.id||null;data.item_name=recipe?.name||data.item_name;
         if(kind==='craft'){data.target_character_ids=new FormData(form).getAll('target_character_id').map(Number);data.component_choices=componentChoices;data.expand_components=el('expand-components').checked;}
       }
@@ -333,6 +336,10 @@
   el('expand-components').addEventListener('change',()=>loadMaterials());
   el('craft-materials').addEventListener('change',event=>{const select=event.target.closest('[data-component]');if(select){componentChoices[select.dataset.component]=Number(select.value);loadMaterials();}});
   window.addEventListener('guild-data',updateCatalog);
+  window.addEventListener('guild-catalogue',()=>{
+    updateCatalog();
+    if(window.GuildRoute?.current?.()==='crafting'&&!plan&&recipeInput())loadMaterials();
+  });
   window.addEventListener('guild-account-saved',accountSaved);
   window.GuildHall={load:loadHall,history:loadHistory,isAdmin:()=>Boolean(me.is_admin),select:showHallTab,pane:()=>hallTab,compose:pane=>{const form={craft:'craft-form',learn:'learn-form',events:'event-form'}[pane];if(form){showHallTab(pane);openComposer(form,true);}}};
   const initialPane=window.GuildRoute?.pane?.()||({events:'events',crafting:'craft',members:'people',wishlists:'learn'}[location.hash.slice(1)])||'craft';showHallTab(initialPane);

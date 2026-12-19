@@ -139,3 +139,66 @@ test('the recipe page and craft picker merge catalogue entries and match curly a
   vm.runInContext('const el=id=>document.getElementById(id);'+hall.slice(hall.indexOf('function recipeInput()'),hall.indexOf('async function loadCrafters(')),fixture);
   assert.equal(vm.runInContext('recipeInput().id',fixture),tunic.id);
 });
+
+function recipePage(responses){
+  const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+  const elements=new Map(),timers=new Map(),requests=[];
+  const element=id=>{
+    if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',hidden:false,textContent:'',classList:{toggle(){},remove(){}},addEventListener(){},setAttribute(){}});
+    return elements.get(id);
+  };
+  let now=Date.now(),serial=0;
+  const context=vm.createContext({
+    document:{getElementById:element,querySelector:()=>element('close'),querySelectorAll:()=>[],addEventListener(){}},
+    window:{addEventListener(){},dispatchEvent(){}},location:{hash:''},history:{replaceState(){}},CustomEvent:class {},
+    Date:class extends Date{static now(){return now;}},
+    setTimeout: (fn,delay)=>{timers.set(++serial,{fn,at:now+delay});return serial;},clearTimeout:id=>timers.delete(id),
+    fetch:async path=>{
+      requests.push(path);
+      if(path==='/api/recipes')return Response.json({recipes:[{...tunic,profession:'Leatherworking'}],observed_at:new Date(now).toISOString()});
+      if(!path.startsWith('/api/recipe-bindings?'))throw Error('Unexpected request '+path);
+      return responses.shift()();
+    }
+  });
+  const run=code=>vm.runInContext(code,context);
+  run(source.slice(0,source.lastIndexOf('load();setInterval(')));
+  run('status={sync:{}};members=[];deriveRecipes()');
+  return {run,requests,html:()=>element('recipe-results').innerHTML,advance:async delay=>{
+    now+=delay;
+    for(const [id,t] of [...timers])if(t.at<=now){timers.delete(id);t.fn();}
+    await new Promise(resolve=>setImmediate(resolve));
+  }};
+}
+const verifiedTunic=()=>Response.json({bindings:[{id:tunic.id,output:{binding:{type:'ON_ACQUIRE',status:'verified'}}}]});
+test('opening the book starts checks, retries a temporary failure and reuses the catalogue in crafting',async()=>{
+  const p=recipePage([()=>Response.json({error:'Busy'},{status:503}),verifiedTunic]);
+  await p.run('ensureCatalogue()');
+  assert.deepEqual(p.requests,[]);
+  p.run("activate('recipes')");await p.advance(0);
+  assert.deepEqual(p.requests,['/api/recipes','/api/recipe-bindings?ids=55161']);
+  assert.match(p.html(),/retry automatically/);
+  await p.advance(4999);assert.equal(p.requests.length,2);
+  await p.advance(1);assert.match(p.html(),/Bind on pickup/);
+  p.run("activate('crafting');activate('wishlists');activate('recipes')");
+  await p.advance(60000);assert.equal(p.requests.length,3);
+});
+test('rate limits survive navigation and a hidden recipe tab never polls',async()=>{
+  const p=recipePage([()=>Response.json({error:'Busy'},{status:429,headers:{'Retry-After':'90'}}),verifiedTunic]);
+  p.run("activate('recipes')");await p.advance(0);
+  p.run("activate('roster');activate('recipes')");await p.advance(89999);
+  assert.equal(p.requests.length,2);
+  p.run("activate('roster')");await p.advance(2);
+  assert.equal(p.requests.length,2);
+  p.run("activate('recipes')");await p.advance(0);
+  assert.match(p.html(),/Bind on pickup/);
+});
+test('a provider outage recovers without reloading while an unreported binding stays unknown',async()=>{
+  const answer=status=>()=>Response.json({bindings:[{id:tunic.id,output:{binding:{type:null,status}}}]});
+  const p=recipePage([answer('unavailable'),verifiedTunic]);
+  p.run("activate('recipes')");await p.advance(0);await p.advance(900000);
+  assert.match(p.html(),/Bind on pickup/);
+  const unknown=recipePage([answer('unreported')]);
+  unknown.run("activate('recipes')");await unknown.advance(0);await unknown.advance(900000);
+  assert.match(unknown.html(),/not reported by Blizzard/);
+  assert.equal(unknown.requests.length,2);
+});

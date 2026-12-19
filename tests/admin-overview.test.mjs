@@ -66,11 +66,30 @@ test('admin counts distinguish characters, site accounts and current guild accou
     await f.DB.prepare('INSERT INTO characters VALUES(?,?,?)').bind(102,JSON.stringify({profile_status:'unavailable',profile_availability:'not_published',profile_error:'private-provider-error'}),stamp()).run();
     await f.DB.prepare('INSERT INTO evidence VALUES(?,?,?,?,?,?)').bind('/private-provider-route','profile-forever-eu',stamp(),stamp(),'unavailable','private-provider-error').run();
     const result=await adminOverview(f.request,f.env),encoded=JSON.stringify(result);
-    assert.deepEqual(result.counts,{characters:3,roster_characters:3,profile_verified_characters:0,site_accounts:3,current_member_accounts:2,discord_linked_accounts:1,members_without_discord:1,unclaimed_characters:0});
+    assert.deepEqual(result.counts,{characters:3,roster_characters:3,profile_verified_characters:0,site_accounts:3,current_member_accounts:2,recently_verified_accounts:2,discord_linked_accounts:1,members_without_discord:1,unclaimed_characters:0});
     assert.equal(result.refresh.unpublished,1);assert.equal(result.refresh.failures,1);assert.equal(result.refresh.due,2);assert.equal(result.refresh.waiting,1);
     assert.equal(result.health.scheduler.status,'healthy');assert.equal(result.health.blizzard.status,'limited');assert.equal(result.health.backups.status,'managed_by_host');
     assert.deepEqual(result.accounts.find(row=>row.name==='Rook Testlight').discord_ids,[{id:'123456789012345678',source:'linked',display_name:null}]);
     for(const secret of ['owner-fixture','member-fixture','private-client-id','private-client-secret','private-bot-token','private-discord-secret','private-csrf','private-subject','private-provider-route','private-provider-error','123456789012345679'])assert(!encoded.includes(secret),secret+' must stay private');
+  }finally{f.DB.raw.close();}
+});
+
+test('older verifications still count once per roster account without granting access',async()=>{
+  const f=await fixture();
+  try{
+    await f.DB.prepare("UPDATE users SET ownership_checked=unixepoch()-90000 WHERE id='member-fixture'").run();
+    await f.DB.prepare("INSERT INTO discord_links VALUES(?,?,?,?,?)").bind('member-fixture','223456789012345678',0,0,stamp()).run();
+    const {counts}=await adminOverview(f.request,f.env);
+    assert.equal(counts.current_member_accounts,2);
+    assert.equal(counts.recently_verified_accounts,1);
+    assert.equal(counts.discord_linked_accounts,2);
+    assert.equal(counts.members_without_discord,0);
+    assert.equal(counts.unclaimed_characters,0);
+    assert.equal((await currentUser(f.ordinary,f.env)).verified,false);
+    await f.DB.prepare('DELETE FROM membership WHERE character_id IN (102,103)').run();
+    const after=(await adminOverview(f.request,f.env)).counts;
+    assert.equal(after.current_member_accounts,1);
+    assert.equal(after.discord_linked_accounts,1);
   }finally{f.DB.raw.close();}
 });
 

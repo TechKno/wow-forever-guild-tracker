@@ -1,12 +1,11 @@
 import {LOCALE} from './config.mjs';
 import {api,state} from './logic.mjs';
 import {WebError,stamp} from './auth.mjs';
-import {recipeCatalogue} from './recipe-catalogue.mjs';
 import {itemBinding} from './item-binding.mjs';
 const epoch=()=>Math.floor(Date.now()/1000);
 export async function knownRecipes(env,includeCatalogue=true){
   const rows=await env.DB.prepare(`SELECT c.data FROM characters c JOIN verified_membership m ON m.character_id=c.id WHERE m.generation=(SELECT published FROM sync WHERE id=1)`).all();
-  const map=new Map(includeCatalogue?(await recipeCatalogue(env)).recipes.map(recipe=>[recipe.id,recipe.name]):[]);
+  const map=new Map(includeCatalogue?((await state(env,'recipe_catalogue'))?.recipes||[]).map(recipe=>[recipe.id,recipe.name]):[]);
   for(const row of rows.results)for(const p of JSON.parse(row.data).professions||[])for(const recipe of p.recipes||[])map.set(recipe.id,recipe.name);
   return map;
 }

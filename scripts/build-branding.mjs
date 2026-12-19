@@ -15,11 +15,11 @@ export async function buildBranding(raw,{outputDir=join(project,'public'),templa
   const brand={guildName:guild.name,siteTitle:site.title,region:guild.region.toUpperCase(),ruleset:guild.ruleset.name,
     regionRuleset:guild.region.toUpperCase()+' '+guild.ruleset.name,botName:discord.botName,origin:site.origin};
   const publicIdentity={guildName:brand.guildName,region:brand.region,ruleset:brand.ruleset};
-  const logo=site.logo.toLowerCase(),logoType=logo.endsWith('.svg')?'image/svg+xml':logo.endsWith('.webp')?'image/webp':logo.endsWith('.jpg')||logo.endsWith('.jpeg')?'image/jpeg':'image/png';
+  const icon=site.favicon.toLowerCase(),iconType=icon.endsWith('.svg')?'image/svg+xml':icon.endsWith('.webp')?'image/webp':icon.endsWith('.jpg')||icon.endsWith('.jpeg')?'image/jpeg':'image/png';
   const values={GUILD_NAME:guild.name,GUILD_NAME_UPPER:guild.name.toUpperCase(),SITE_TITLE:site.title,SITE_TITLE_UPPER:site.title.toUpperCase(),
     TAGLINE:site.tagline,DESCRIPTION:site.description,MOTTO:site.motto,MOTTO_UPPER:site.motto.toUpperCase(),BOT_NAME:discord.botName,
     REGION:brand.region,RULESET:brand.ruleset,REGION_RULESET:brand.regionRuleset,REGION_RULESET_UPPER:brand.regionRuleset.toUpperCase(),
-    SITE_ORIGIN:site.origin,LOGO:site.logo,HERO:site.hero,HERO_URL:site.origin+site.hero,LOGO_TYPE:logoType,LANGUAGE:guild.locale.replace('_','-')};
+    SITE_ORIGIN:site.origin,LOGO:site.logo,HERO:site.hero,HERO_URL:site.origin+site.hero,FAVICON:site.favicon,FAVICON_TYPE:iconType,LANGUAGE:guild.locale.replace('_','-')};
   const codeValues={PUBLIC_BRAND_JSON:safeJSON(brand),PUBLIC_IDENTITY_JSON:safeJSON(publicIdentity),BOT_NAME_JSON:safeJSON(discord.botName)};
   await mkdir(outputDir,{recursive:true});
   const generated=[];

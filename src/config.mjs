@@ -8,7 +8,7 @@ function integer(value,min,max,path){if(!Number.isSafeInteger(value)||value<min|
 function freeze(value){if(object(value)||Array.isArray(value)){for(const child of Object.values(value))freeze(child);Object.freeze(value);}return value;}
 export function validateConfig(value){
   section(value,['guild','site','discord','refresh'],'root');
-  const guild=section(value.guild,['name','slug','region','locale','ruleset'],'guild'),site=section(value.site,['origin','additionalOrigins','title','tagline','description','motto','logo','hero','theme'],'site');
+  const guild=section(value.guild,['name','slug','region','locale','ruleset'],'guild'),site=section(value.site,['origin','additionalOrigins','title','tagline','description','motto','logo','favicon','hero','theme'],'site');
   const ruleset=section(guild.ruleset,['id','name'],'guild.ruleset'),theme=section(site.theme,['accent','background'],'site.theme'),discord=section(value.discord,['botName'],'discord'),refresh=section(value.refresh,['rosterSeconds','activeSeconds','inactiveSeconds'],'refresh');
   const region=text(guild.region,'region',2).toLowerCase();if(!['eu','us'].includes(region))throw Error('Supported Forever API regions are eu and us; only EU Roleplay has live verification');
   const locale=text(guild.locale,'locale',5);if(!/^[a-z]{2}_[A-Z]{2}$/.test(locale))throw Error('Locale must use a form such as en_GB');
@@ -17,7 +17,7 @@ export function validateConfig(value){
   const canonical=origin(site.origin),additional=[...new Set(site.additionalOrigins.map(origin))].filter(item=>item!==canonical);
   for(const color of [theme.accent,theme.background])if(typeof color!=='string'||!/^#[0-9a-f]{6}$/i.test(color))throw Error('Theme colours must be six-digit hex values');
   const active=integer(refresh.activeSeconds,60,86400,'activeSeconds');
-  return freeze({guild:{name:text(guild.name,'guild.name',100),slug,region,locale,ruleset:{id:integer(ruleset.id,1,1000,'ruleset.id'),name:text(ruleset.name,'ruleset.name',80)}},site:{origin:canonical,additionalOrigins:additional,title:text(site.title,'site.title',100),tagline:text(site.tagline,'site.tagline',240),description:text(site.description,'site.description',2000),motto:text(site.motto,'site.motto',240),logo:asset(site.logo),hero:asset(site.hero),theme:{accent:theme.accent,background:theme.background}},discord:{botName:text(discord.botName,'discord.botName',80)},refresh:{rosterSeconds:integer(refresh.rosterSeconds,60,86400,'rosterSeconds'),activeSeconds:active,inactiveSeconds:integer(refresh.inactiveSeconds,active,604800,'inactiveSeconds')}});
+  return freeze({guild:{name:text(guild.name,'guild.name',100),slug,region,locale,ruleset:{id:integer(ruleset.id,1,1000,'ruleset.id'),name:text(ruleset.name,'ruleset.name',80)}},site:{origin:canonical,additionalOrigins:additional,title:text(site.title,'site.title',100),tagline:text(site.tagline,'site.tagline',240),description:text(site.description,'site.description',2000),motto:text(site.motto,'site.motto',240),logo:asset(site.logo),favicon:asset(site.favicon??site.logo),hero:asset(site.hero),theme:{accent:theme.accent,background:theme.background}},discord:{botName:text(discord.botName,'discord.botName',80)},refresh:{rosterSeconds:integer(refresh.rosterSeconds,60,86400,'rosterSeconds'),activeSeconds:active,inactiveSeconds:integer(refresh.inactiveSeconds,active,604800,'inactiveSeconds')}});
 }
 export const CONFIG=validateConfig(raw);
 export const GUILD=CONFIG.guild.name,SLUG=CONFIG.guild.slug,REGION=CONFIG.guild.region,LOCALE=CONFIG.guild.locale,RULESET_ID=CONFIG.guild.ruleset.id,RULESET_NAME=CONFIG.guild.ruleset.name;
@@ -25,7 +25,7 @@ export const RULESET_LABEL=REGION.toUpperCase()+' '+RULESET_NAME,API_ORIGIN='htt
 export const ORIGIN=CONFIG.site.origin,LEGACY_ORIGIN=CONFIG.site.additionalOrigins[0]||ORIGIN,CALLBACK=ORIGIN+'/auth/callback';
 export const SITE_ORIGINS=new Set([ORIGIN,...CONFIG.site.additionalOrigins]);
 export const isSiteOrigin=value=>SITE_ORIGINS.has(value);
-export const PUBLIC_ASSET_PATHS=new Set(['/brand.css',CONFIG.site.logo,CONFIG.site.hero]);
+export const PUBLIC_ASSET_PATHS=new Set(['/brand.css',CONFIG.site.logo,CONFIG.site.favicon,CONFIG.site.hero]);
 export function providerURL(path,namespace='profile',settings=CONFIG){
   const config=settings===CONFIG?CONFIG:validateConfig(settings);
   if(typeof path!=='string'||!/^\/(data|profile)\//.test(path)||path.startsWith('//')||/[?#\\\u0000-\u001f]/.test(path)||!['profile','dynamic','static'].includes(namespace))throw Error('Invalid Blizzard API path or namespace');

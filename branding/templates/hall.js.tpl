@@ -120,7 +120,7 @@
     if(value.status==='member_provided')return `<h4>Materials to provide</h4><p class="manual-materials">${esc(value.manual)}</p><span class="subtle">Member-supplied totals · not verified by Blizzard</span>`;
     if(value.status!=='verified')return '<p class="subtle">Blizzard has not returned material requirements. Enter a manual total below.</p>';
     const output=value.output?.value?`${value.output.value*value.crafts} output units from ${value.crafts} ${value.crafts===1?'craft':'crafts'}`:value.output?.minimum&&value.output?.maximum?`${value.output.minimum*value.crafts}–${value.output.maximum*value.crafts} output units; variable yield`:'Item yield not returned; quantities are per craft';
-    return `<h4>Materials to provide</h4>${listMaterials(value.shopping_list)}<p class="subtle">${esc(output)}. Inventory availability is not checked.</p>${value.components.length?`<details ${compact?'':'open'}><summary>Craft these components (${value.components.length})</summary><ol class="component-list">${value.components.slice().reverse().map(c=>`<li><strong>${esc(c.recipe_name)}</strong> · ${c.crafts} ${c.crafts===1?'craft':'crafts'}<small>Need ${c.required}; makes ${c.produced}${c.spare?`; ${c.spare} spare`:''}</small></li>`).join('')}</ol></details>`:''}<details><summary>Direct recipe ingredients</summary>${listMaterials(value.direct)}</details>${value.warnings?.map(w=>`<p class="subtle">${esc(w)}</p>`).join('')||''}<p class="subtle">Requirements observed ${esc(date(value.observed_at))}. Unexpanded components stay on the list as items to provide.</p>`;
+    return `${compact?"":itemBindingWarning(value.output?.binding)}<h4>Materials to provide</h4>${listMaterials(value.shopping_list)}<p class="subtle">${esc(output)}. Inventory availability is not checked.</p>${value.components.length?`<details ${compact?'':'open'}><summary>Craft these components (${value.components.length})</summary><ol class="component-list">${value.components.slice().reverse().map(c=>`<li><strong>${esc(c.recipe_name)}</strong> · ${c.crafts} ${c.crafts===1?'craft':'crafts'}<small>Need ${c.required}; makes ${c.produced}${c.spare?`; ${c.spare} spare`:''}</small></li>`).join('')}</ol></details>`:''}<details><summary>Direct recipe ingredients</summary>${listMaterials(value.direct)}</details>${value.warnings?.map(w=>`<p class="subtle">${esc(w)}</p>`).join('')||''}<p class="subtle">Requirements observed ${esc(date(value.observed_at))}. Unexpanded components stay on the list as items to provide.</p>`;
   }
   function craftDiscordStatus(request){
     if(request.kind!=='craft'||!['open','claimed'].includes(request.status))return '';
@@ -140,7 +140,7 @@
       active&&(r.own||r.claimed_by_me)?`<button class="button" data-request="${r.id}" data-action="complete">${r.kind==='learn'?'Mark learned':'Mark complete'}</button>`:'',
       r.status==='claimed'&&r.claimed_by_me?`<button class="button" data-request="${r.id}" data-action="release">Release</button>`:'',
       active&&r.own?`<button class="button" data-request="${r.id}" data-action="cancel">Cancel</button>`:''].join('');
-    return `<article class="panel hall-card"><span class="request-state ${esc(r.status)}">${esc(r.status)}</span><h3>${esc(r.item_name)}</h3><p class="meta">${esc(r.character_name||'Former guild character')} · ${r.kind==='craft'?r.quantity+' '+(r.quantity===1?'craft':'crafts')+' · ':''}${esc(date(r.created_at))}</p>${r.kind==='craft'?`<p class="request-targets">${r.asked_me?'<strong>Asked you · </strong>':''}${r.targets?.length?'Asked: '+r.targets.map(t=>esc(t.name)).join(', '):'Open to the guild · no selected crafter'}</p>`:''}${r.notes?`<p class="note">${esc(r.notes)}</p>`:''}${r.kind==='craft'?`<p class="subtle">${esc(materialLabels[r.materials_preference]||'Discuss materials')}${r.crafter_name?' · Claimed by '+esc(r.crafter_name):''}</p><div class="request-materials">${materialHTML(r.materials,true)}</div>`:''}<div class="matching-crafters">${esc(matching(r))}</div>${craftDiscordStatus(r)}<div class="card-actions">${actions}</div></article>`;
+    return `<article class="panel hall-card"><span class="request-state ${esc(r.status)}">${esc(r.status)}</span><h3>${esc(r.item_name)}</h3>${itemBindingWarning(recipeBindingData.get(r.recipe_id)?.binding||r.materials?.output?.binding)}<p class="meta">${esc(r.character_name||'Former guild character')} · ${r.kind==='craft'?r.quantity+' '+(r.quantity===1?'craft':'crafts')+' · ':''}${esc(date(r.created_at))}</p>${r.kind==='craft'?`<p class="request-targets">${r.asked_me?'<strong>Asked you · </strong>':''}${r.targets?.length?'Asked: '+r.targets.map(t=>esc(t.name)).join(', '):'Open to the guild · no selected crafter'}</p>`:''}${r.notes?`<p class="note">${esc(r.notes)}</p>`:''}${r.kind==='craft'?`<p class="subtle">${esc(materialLabels[r.materials_preference]||'Discuss materials')}${r.crafter_name?' · Claimed by '+esc(r.crafter_name):''}</p><div class="request-materials">${materialHTML(r.materials,true)}</div>`:''}<div class="matching-crafters">${esc(matching(r))}</div>${craftDiscordStatus(r)}<div class="card-actions">${actions}</div></article>`;
   }
   function renderRequests(){
     const activeOnly=el('craft-status').value==='active';
@@ -224,7 +224,7 @@
   }
   function recipeInput(){
     const value=el('craft-form').elements.item_name.value.trim();
-    return recipes.find(r=>`${r.name} · #${r.id}`===value)||recipes.find(r=>r.name.toLowerCase()===value.toLowerCase());
+    return recipes.find(r=>recipeSearchText(`${r.name} · #${r.id}`)===recipeSearchText(value))||recipes.find(r=>recipeSearchText(r.name)===recipeSearchText(value));
   }
   async function loadCrafters(reset=false){
     const version=++crafterVersion,recipe=recipeInput(),chosen=reset?new Set():new Set([...el('craft-crafters').querySelectorAll('input:checked')].map(i=>Number(i.value)));
@@ -236,21 +236,23 @@
   }
   async function loadMaterials(reset=false){
     loadCrafters(reset);clearTimeout(planTimer);const version=++planVersion;if(reset)componentChoices={};const recipe=recipeInput();
-    if(!recipe){plan=null;el('craft-materials').innerHTML='<p class="subtle">Choose a known recipe for automatic requirements, or enter the total materials manually below.</p>';el('manual-material-label').hidden=false;return;}
-    el('craft-materials').innerHTML='<p class="subtle">Checking recipe materials…</p>';
+    if(!recipe){plan=null;el('craft-materials').innerHTML='<p class="subtle">Choose a recipe for automatic requirements, or enter the total materials manually below.</p>';el('manual-material-label').hidden=false;return;}
+    const knownWarning=itemBindingWarning(recipeBindingData.get(recipe.id)?.binding);
+    el('craft-materials').innerHTML=knownWarning+'<p class="subtle">Checking recipe materials…</p>';
     try{
       const crafts=Number(el('craft-form').elements.quantity.value)||1;
       const params=new URLSearchParams({crafts,expand:el('expand-components').checked?'1':'0',choices:JSON.stringify(componentChoices)});
-      const result=await fetchJSON('/api/recipe/'+recipe.id+'?'+params);if(version!==planVersion)return;plan=result;
-      el('craft-materials').innerHTML=materialHTML(plan)+(plan.alternatives?.length?`<details class="component-choices"><summary>Choose component recipes</summary>${plan.alternatives.map(a=>`<label>${esc(a.item_name)}<select data-component="${a.item_id}"><option value="0" ${a.selected===0?'selected':''}>Provide as an item</option>${a.options.map(o=>`<option value="${o.id}" ${a.selected===o.id?'selected':''}>Craft: ${esc(o.name)} (makes ${o.yield})</option>`).join('')}</select></label>`).join('')}</details>`:'')+(plan.catalogue?`<p class="subtle">Verified material data: ${plan.catalogue.available} / ${plan.catalogue.total} observed guild recipes.</p>`:'');
+      const result=await fetchJSON('/api/recipe/'+recipe.id+'?'+params);if(version!==planVersion)return;plan=result;rememberBinding(recipe.id,result.output);if(hall)renderRequests();
+      el('craft-materials').innerHTML=(plan.status==='verified'&&plan.output?.binding?.type?'':knownWarning)+materialHTML(plan)+(plan.alternatives?.length?`<details class="component-choices"><summary>Choose component recipes</summary>${plan.alternatives.map(a=>`<label>${esc(a.item_name)}<select data-component="${a.item_id}"><option value="0" ${a.selected===0?'selected':''}>Provide as an item</option>${a.options.map(o=>`<option value="${o.id}" ${a.selected===o.id?'selected':''}>Craft: ${esc(o.name)} (makes ${o.yield})</option>`).join('')}</select></label>`).join('')}</details>`:'')+(plan.catalogue?`<p class="subtle">Verified material data: ${plan.catalogue.available} / ${plan.catalogue.total} catalogued recipes.</p>`:'');
       el('manual-material-label').hidden=plan.status==='verified';
-    }catch(error){if(version!==planVersion)return;plan=null;el('craft-materials').textContent=error.message;el('manual-material-label').hidden=false;}
+    }catch(error){if(version!==planVersion)return;plan=null;el('craft-materials').innerHTML=knownWarning+esc(error.message);el('manual-material-label').hidden=false;}
   }
   function updateCatalog(){
     el('known-recipes').innerHTML=recipes.map(r=>`<option value="${esc(r.name+' · #'+r.id)}"></option>`).join('');
     const select=el('history-character'),current=select.value;
     select.innerHTML='<option value="0">Whole guild</option>'+members.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('');select.value=current||'0';
     if(!el('history').hidden)loadHistory();
+    if(hall)renderRequests();
   }
   function observationCard(observation){
     if(typeof observation.title==='string'&&observation.title.trim()){
@@ -277,7 +279,9 @@
       let data=Object.fromEntries(new FormData(form));let path='/api/hall/'+kind;
       if(kind==='craft'||kind==='learn'){
         path='/api/hall/requests';data.kind=kind;
-        const recipe=recipes.find(r=>`${r.name} · #${r.id}`===data.item_name)||recipes.find(r=>r.name.toLowerCase()===data.item_name.toLowerCase());
+        if(catalogueRequest)await catalogueRequest;
+        const search=recipeSearchText(data.item_name);
+        const recipe=recipes.find(r=>recipeSearchText(`${r.name} · #${r.id}`)===search)||recipes.find(r=>recipeSearchText(r.name)===search);
         data.recipe_id=recipe?.id||null;data.item_name=recipe?.name||data.item_name;
         if(kind==='craft'){data.target_character_ids=new FormData(form).getAll('target_character_id').map(Number);data.component_choices=componentChoices;data.expand_components=el('expand-components').checked;}
       }
@@ -332,6 +336,10 @@
   el('expand-components').addEventListener('change',()=>loadMaterials());
   el('craft-materials').addEventListener('change',event=>{const select=event.target.closest('[data-component]');if(select){componentChoices[select.dataset.component]=Number(select.value);loadMaterials();}});
   window.addEventListener('guild-data',updateCatalog);
+  window.addEventListener('guild-catalogue',()=>{
+    updateCatalog();
+    if(window.GuildRoute?.current?.()==='crafting'&&!plan&&recipeInput())loadMaterials();
+  });
   window.addEventListener('guild-account-saved',accountSaved);
   window.GuildHall={load:loadHall,history:loadHistory,isAdmin:()=>Boolean(me.is_admin),select:showHallTab,pane:()=>hallTab,compose:pane=>{const form={craft:'craft-form',learn:'learn-form',events:'event-form'}[pane];if(form){showHallTab(pane);openComposer(form,true);}}};
   const initialPane=window.GuildRoute?.pane?.()||({events:'events',crafting:'craft',members:'people',wishlists:'learn'}[location.hash.slice(1)])||'craft';showHallTab(initialPane);

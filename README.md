@@ -108,3 +108,7 @@ Forever endpoint coverage is community documented and can be incomplete or delay
 See [SECURITY.md](SECURITY.md) before operating a public installation and [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Do not post tokens, private exports, cookies or real-member screenshots in public issues. The public site shows an aggregate count; member records stay behind verified guild access.
 
 Source code and the original neutral SVG artwork are [MIT licensed](LICENSE). World of Warcraft, Battle.net and related game content belong to their respective owners. This is an unofficial community project; see [third-party notices](THIRD-PARTY.md).
+
+### Public artwork
+
+Set `site.logo` to a small crest in `public/assets/`, for example `/assets/crest.webp` at 240 × 240 pixels. Optionally set `site.favicon` to a separate 48 × 48 PNG such as `/assets/icon.png`. If omitted, the site uses the logo. Public artwork is cached for one day, so use a new filename when replacing an image. Rebuild with `npm run build` after changing the configuration. Edit branded page sources in `branding/templates/` and commit the rebuilt files together.

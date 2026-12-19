@@ -121,6 +121,16 @@ test('direct private assets and unknown HTML cannot bypass the gate even if an a
   for(const path of ['/app.js','/unknown.html']){const response=await worker.fetch(f.member.request(path),f.env);assert.equal(response.status,200);assert.equal(await response.text(),PRIVATE);privateHeaders(response);assert.match(response.headers.get('Cache-Control'),/private/);}
 });
 
+test('public artwork is reusable but member images, HTML and error responses stay private or uncached',async()=>{
+  const f=await fixture(),path='/assets/guild-logo.svg';
+  f.env.ASSETS.fetch=async()=>new Response('art',{headers:{'Content-Type':'image/webp'}});
+  assert.equal((await worker.fetch(anonymous(path),f.env)).headers.get('Cache-Control'),'public, max-age=86400');
+  assert.match((await worker.fetch(anonymous('/'),f.env)).headers.get('Cache-Control'),/no-store/);
+  assert.notEqual((await worker.fetch(anonymous('/assets/private.webp'),f.env)).status,200);
+  f.env.ASSETS.fetch=async()=>new Response('missing',{status:404,headers:{'Content-Type':'image/webp'}});
+  assert.match((await worker.fetch(anonymous(path),f.env)).headers.get('Cache-Control'),/no-store/);
+});
+
 test('only the exact public asset allowlist bypasses authentication',async()=>{
   const f=await fixture();for(const path of ['/welcome.css','/welcome.js','/theme.css','/theme.js','/assets/guild-banner.svg','/assets/guild-logo.svg','/privacy.html','/privacy.css']){
     const before=f.DB.queries.length,response=await worker.fetch(anonymous(path),f.env);assert.equal(response.status,200);assert(!String(await response.text()).includes(PRIVATE));assert.equal(f.DB.queries.length,before);assert.equal(f.assets.at(-1).path,path);

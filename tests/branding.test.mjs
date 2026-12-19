@@ -32,6 +32,22 @@ test('branding rebuilds deterministically from templates after switching to anot
   await buildBranding(settings,{outputDir});assert.deepEqual(await files(outputDir),original);
 }));
 
+test('rebuilding keeps the checked-in guild tools, recipe screens and separate favicon',()=>withOutput(async outputDir=>{
+  await buildBranding(settings,{outputDir});
+  const output=await files(outputDir);
+  for(const name of Object.keys(output)){
+    const staged=await readFile(new URL('../public/'+name,import.meta.url),'utf8');
+    assert.equal(output[name].replaceAll('\r',''),staged.replaceAll('\r',''),name+' differs from its template');
+  }
+  const custom=structuredClone(settings);custom.site.favicon='/assets/icon.png';
+  await buildBranding(custom,{outputDir});
+  const pages=await files(outputDir);
+  for(const file of ['index.html','privacy.html','welcome.html'])assert(pages[file].includes('type="image/png" href="/assets/icon.png"'));
+  assert(pages['welcome.html'].includes('<img src="'+settings.site.logo+'"'));
+  custom.site.favicon='https://untrusted.example/icon.png';
+  await assert.rejects(buildBranding(custom,{outputDir}),/local files/);
+}));
+
 test('branding escapes markup and JavaScript while emitting only public allowlisted settings',()=>withOutput(async outputDir=>{
   const alternate=structuredClone(settings);alternate.guild.name='A & B <Guild> "Friends"';alternate.site.title='Ledger </title><script>bad()</script>';
   alternate.site.tagline='A "quoted" welcome & company';alternate.site.description='Description <img src=x onerror=bad()>';

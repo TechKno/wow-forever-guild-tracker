@@ -214,6 +214,31 @@ test('unavailable profiles back off for an hour without issuing two known-unavai
   assert.equal((await f.DB.prepare('SELECT COUNT(*) count FROM snapshots WHERE character_id=71').first()).count,0,'An unsuccessful profile check must not create a newly dated snapshot from old profession data');
 });
 
+test('unchanged low-level 404s slow down, then a level change and recovery reset the delay',async()=>{
+  const f=await fixture();f.members[0].level=5;
+  await f.DB.prepare('DELETE FROM characters WHERE id=71').run();
+  await f.DB.prepare('UPDATE membership SET data=? WHERE character_id=71').bind(JSON.stringify(f.members[0])).run();
+  let published=false;
+  const mock=provider(f,{status:(_,section)=>section==='profile'&&!published?404:200});
+  const seconds=async()=> (await f.DB.prepare('SELECT next_at FROM character_refresh WHERE character_id=71').first()).next_at-epoch();
+  await withProvider(mock,async()=>{
+    for(const hours of [1,2,4,8,12,12]){
+      await due(f);await tick(f.env);
+      assert(Math.abs(await seconds()-hours*3600)<5);
+    }
+    f.members[0].level=6;
+    await f.DB.prepare('UPDATE sync SET next_at=0').run();
+    await tick(f.env);await tick(f.env);
+    assert(Math.abs(await seconds()-3600)<5);
+    assert.equal((await cached(f)).unpublished_level,6);
+    published=true;await queueRefresh(f.env);await tick(f.env);
+    const recovered=await cached(f);
+    assert.equal(recovered.profile_status,'verified');
+    assert.equal(recovered.unpublished_attempts,undefined);
+    assert.equal(recovered.profile_retry_at,undefined);
+  });
+});
+
 test('a changed roster level wakes an unpublished profile before its hourly retry is due',async()=>{
   const f=await fixture(),mock=provider(f,{status:(member,section)=>section==='profile'?404:200});
   await withProvider(mock,async()=>{

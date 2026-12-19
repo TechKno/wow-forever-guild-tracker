@@ -27,7 +27,7 @@ test('admin overview does not request private data before a verified admin event
 
 test('summary distinguishes characters and accounts and shows completed import diffs, queue and honest backup state',async()=>{
  const p=fixture();p.emit(auth());await p.api.load();
- for(const label of ['Current characters','Verified member accounts','Linked Discord accounts','Accounts without Discord','Unpublished profiles','Initial baseline','A useful test issue']){
+ for(const label of ['Current characters','Linked Battle.net accounts','in the last 24 hours','Linked Discord accounts','Accounts without Discord','Unpublished profiles','Initial baseline','A useful test issue']){
   if(label==='Initial baseline')assert.doesNotMatch(p.host.innerHTML,/Initial baseline/);else assert.match(p.host.innerHTML,new RegExp(label));
  }
  assert.match(p.host.innerHTML,/<td>16<\/td><td>2<\/td><td>1<\/td><td>3<\/td><td>4<\/td><td>2m 0s<\/td>/);assert.match(p.host.innerHTML,/Backup availability is managed by your host/);assert.doesNotMatch(p.host.innerHTML,/Backups verified|Backups healthy/);

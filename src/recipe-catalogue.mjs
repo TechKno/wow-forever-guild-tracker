@@ -16,6 +16,9 @@ export async function recipeCatalogue(env) {
 }
 
 export async function refreshRecipeCatalogue(env) {
+  // Avoid joining every cached item and acquiring a write lease on each idle tick.
+  const snapshot=await env.DB.prepare("SELECT json_extract(value,'$.observed_at') observed_at,json_array_length(value,'$.recipes') total FROM state WHERE key=?").bind(catalogueKey).first();
+  if(snapshot?.total&&Date.now()-Date.parse(snapshot.observed_at)<86400000)return {complete:true,total:snapshot.total};
   const owner=crypto.randomUUID(),until=epoch()+120;
   const lease=await env.DB.prepare(`INSERT INTO state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value
     WHERE CAST(json_extract(state.value,'$.until') AS INTEGER)<? RETURNING value`)
@@ -24,8 +27,9 @@ export async function refreshRecipeCatalogue(env) {
   let job;
   const save=(key,value)=>env.DB.prepare('INSERT OR REPLACE INTO state(key,value) VALUES(?,?)').bind(key,JSON.stringify(value)).run();
   try {
-    const saved=await recipeCatalogue(env);
-    if(saved.observed_at&&Date.now()-Date.parse(saved.observed_at)<86400000)return {complete:true,total:saved.recipes.length};
+    // Recheck after taking the lease in case another invocation just published.
+    const saved=await state(env,catalogueKey);
+    if(saved?.recipes?.length&&Date.now()-Date.parse(saved.observed_at)<86400000)return {complete:true,total:saved.recipes.length};
     const paused=await state(env,'blizzard_cooldown');
     if(paused>epoch())return {paused_until:paused};
     job=await state(env,jobKey);

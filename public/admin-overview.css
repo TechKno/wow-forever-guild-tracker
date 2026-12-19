@@ -119,3 +119,15 @@
     margin-bottom: 2px;
   }
 }
+
+.account-verification-note{margin:-6px 0 22px;line-height:1.6}
+@media(max-width:650px){
+  .admin-health-card,.admin-count-card{padding:14px;overflow-wrap:anywhere}
+  .admin-health-card .eyebrow,.admin-import-scroll th{font-size:11px;line-height:1.5}
+  .admin-health-card p,.admin-count-card>span,.admin-import-scroll td,.admin-import-note,
+  .admin-empty-imports,.admin-import-heading p,.admin-backup-note{font-size:13px;line-height:1.5}
+  .admin-health-state{font-size:14px}
+}
+@media(max-width:360px){
+  .admin-health-grid{grid-template-columns:minmax(0,1fr)}
+}

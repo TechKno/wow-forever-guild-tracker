@@ -41,6 +41,8 @@ function page(initialMembers=[character()]){
     history:{replaceState(_state,_title,value){location.hash=value;}},
     fetch:async path=>{
       if(path==='/api/status')return Response.json(state());
+      if(path==='/api/recipes')return Response.json({observed_at:new Date().toISOString(),recipes:[{id:1,name:'Linen Bag',profession:'Tailoring'}]});
+      if(path.startsWith('/api/recipe-bindings?'))return Response.json({bindings:[{id:1,output:{binding:{status:'unreported'}}}]});
       if(path.startsWith('/api/members?'))return Response.json({members:list,next:null,generation:'generation-one'});
       throw new Error('Unexpected fixture request: '+path);
     }});

@@ -37,13 +37,14 @@ export async function adminOverview(request,env){
     env.DB.prepare('SELECT phase,status,roster_at,completed_at,next_at,updated FROM sync WHERE id=1').first(),
     env.DB.prepare("SELECT key,value FROM state WHERE key IN ('scheduler','blizzard_cooldown','discord_pause','discord_config')").all(),
     env.DB.prepare(`WITH current_accounts AS (
-      SELECT u.id FROM users u WHERE u.ownership_status='verified' AND u.ownership_checked>? AND u.ownership_checked<=?
+      SELECT u.id,u.ownership_checked FROM users u WHERE u.ownership_status='verified'
         AND EXISTS(SELECT 1 FROM character_links l JOIN verified_membership m ON m.character_id=l.character_id
           WHERE l.user_id=u.id AND m.generation=(SELECT published FROM sync WHERE id=1)))
       SELECT (SELECT COUNT(*) FROM verified_membership WHERE generation=(SELECT published FROM sync WHERE id=1)) characters,
         (SELECT COUNT(*) FROM membership WHERE generation=(SELECT published FROM sync WHERE id=1)) roster_characters,
         (SELECT COUNT(*) FROM users WHERE ownership_status<>'admin_mapped') site_accounts,
         (SELECT COUNT(*) FROM current_accounts) current_member_accounts,
+        (SELECT COUNT(*) FROM current_accounts WHERE ownership_checked>? AND ownership_checked<=?) recently_verified_accounts,
         (SELECT COUNT(*) FROM current_accounts a JOIN discord_links d ON d.user_id=a.id) discord_linked_accounts,
         (SELECT COUNT(*) FROM verified_membership m WHERE m.generation=(SELECT published FROM sync WHERE id=1)
           AND NOT EXISTS(SELECT 1 FROM character_links l JOIN current_accounts a ON a.id=l.user_id WHERE l.character_id=m.character_id)) unclaimed_characters`)
@@ -76,14 +77,14 @@ export async function adminOverview(request,env){
   if(count(queue?.stale))attention.push({kind:'stale_observations',severity:'warning',title:'Characters retaining older detail observations',count:count(queue.stale)});
   if(count(discordQueue?.failed))attention.push({kind:'discord_delivery',severity:'warning',title:'Discord deliveries need attention',count:count(discordQueue.failed)});
   const missingDiscord=Math.max(0,count(counts?.current_member_accounts)-count(counts?.discord_linked_accounts));
-  if(missingDiscord)attention.push({kind:'discord_unlinked',severity:'info',title:'Verified member accounts without linked Discord',count:missingDiscord});
+  if(missingDiscord)attention.push({kind:'discord_unlinked',severity:'info',title:'Roster accounts without linked Discord',count:missingDiscord});
   return {checked_at:checkedAt,analytics,accounts,
     health:{blizzard:{configured,status:!configured?'not_configured':paused?'paused':count(provider?.failed_endpoints)?'limited':provider?.last_success_at?'observed':'unknown',last_success_at:date(provider?.last_success_at),last_attempt_at:date(provider?.last_attempt_at),failed_endpoints:count(provider?.failed_endpoints)},
       scheduler:{status:schedulerStatus,last_completed_at:completed},
       roster:{status:sync?.phase==='stage'?'importing':sync?.roster_at?'published':'waiting',observed_at:date(sync?.roster_at),completed_at:date(sync?.completed_at)},
       discord:{configured:discordConfigured,status:!discordConfigured?'not_configured':count(discordQueue?.failed)?'needs_attention':'configured',pending:count(discordQueue?.pending),failed:count(discordQueue?.failed),delivered:count(discordQueue?.delivered),last_delivered_at:null},
       backups:{status:'managed_by_host',note:'Backup availability is managed by the hosting platform; no restore check is performed here.'}},
-    counts:{characters:count(counts?.characters),roster_characters:count(counts?.roster_characters),profile_verified_characters:Math.max(0,count(counts?.characters)-count(counts?.roster_characters)),site_accounts:count(counts?.site_accounts),current_member_accounts:count(counts?.current_member_accounts),discord_linked_accounts:count(counts?.discord_linked_accounts),members_without_discord:missingDiscord,unclaimed_characters:count(counts?.unclaimed_characters)},
+    counts:{characters:count(counts?.characters),roster_characters:count(counts?.roster_characters),profile_verified_characters:Math.max(0,count(counts?.characters)-count(counts?.roster_characters)),site_accounts:count(counts?.site_accounts),current_member_accounts:count(counts?.current_member_accounts),recently_verified_accounts:count(counts?.recently_verified_accounts),discord_linked_accounts:count(counts?.discord_linked_accounts),members_without_discord:missingDiscord,unclaimed_characters:count(counts?.unclaimed_characters)},
     refresh:{due:count(queue?.due),waiting:count(queue?.waiting),unpublished:count(queue?.unpublished),stale:count(queue?.stale),failures:count(queue?.failures),next_at:queue?.next_at>0?new Date(queue.next_at*1000).toISOString():null},
     attention,imports:imports.results.map(row=>({...row,left:row.departed,baseline:Boolean(row.baseline),status:'published'})),
     import_history_note:'The latest 20 completed roster imports are shown; up to 100 are retained. History starts when this feature was installed. Joins and departures describe differences in Blizzard’s returned roster, not exact in-game times. Profile-only checks continue separately.'};
