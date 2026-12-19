@@ -14,3 +14,16 @@
 .event-waitlist li b { color:var(--theme-gold,#6b4b21); margin-inline-end:.3em; }
 .event-waitlist .button { margin-top:.7rem; min-height:42px; }
 .event-signup [data-signup-default]:disabled { opacity:.65; cursor:default; }
+
+.event-signup .signup-roles{box-sizing:border-box;flex:1 1 100%;grid-column:1/-1;min-width:0;width:100%;margin:0 0 .35rem;padding:0;border:0;color:var(--theme-ink,#442f1f)}
+.signup-roles legend{font-weight:700;padding:0 0 .65rem}
+.signup-role-options{display:flex;flex-wrap:wrap;gap:.55rem}
+.signup-role-options label{min-height:44px;display:flex;align-items:center;gap:.5rem;flex:1 1 160px;border:1px solid var(--theme-border,#d5bd94);background:var(--theme-surface,#fff9ed);border-radius:8px;padding:.6rem .72rem;cursor:pointer;line-height:1.35;font-size:.92rem;font-weight:600}
+.signup-role-options input[type=checkbox]{flex:none;width:18px;height:18px;margin:0;accent-color:var(--theme-green,#416443)}
+.signup-role-options label:has(:checked){background:var(--theme-green-surface,#e6efd8);border-color:var(--theme-green,#416443);color:var(--theme-green,#314c36)}
+.signup-role-options label:has(:disabled){opacity:.62;cursor:default}
+.signup-role-options label:focus-within{outline:2px solid var(--theme-gold,#80570f);outline-offset:2px}
+.signup-priority:not([hidden]){display:flex;align-items:center;gap:.8rem;margin-top:.8rem;flex-wrap:wrap;font-weight:600}
+.event-signup .signup-priority select{flex:1;min-width:120px;max-width:220px}
+.signup-priority[hidden]{display:none}
+.event-signup .signup-roles p{margin:.7rem 0 0;line-height:1.45}

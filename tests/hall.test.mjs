@@ -599,16 +599,18 @@ test('changed reactions retain a currently selected owned character and fall bac
   });
 });
 
-test('ambiguous, unmatched, stale and full reactions await confirmation and a freed role can be claimed on a later poll',async()=>{
+test('flexible Discord reactions occupy one open role while unmatched, stale and full choices wait',async()=>{
   const f=await fixture(),event=await createEvent(f);
   for(const member of [f.a,f.b,f.c])await link(f.DB,member.id,discordMembers[member===f.a?'a':member===f.b?'b':'c'],0,0);
   await additionalEventMember(f.DB,'user-d',104);const stale='901234567890123456';await link(f.DB,'user-d',stale,0,0);await f.DB.prepare('UPDATE users SET ownership_checked=? WHERE id=?').bind(epoch()-90000,'user-d').run();
   await withEventDiscord({Tank:[{id:discordMembers.a},{id:discordMembers.b},{id:discordMembers.c}],Damage:[{id:discordMembers.a}],Healer:[{id:discordMembers.unknown,global_name:'Alice Example'},{id:stale}]},async state=>{
     await publishEventPost(f.env,event.id);await pollEvent(f,event);
     const reactions=(await f.DB.prepare('SELECT * FROM discord_event_reactions').all()).results,byId=id=>reactions.find(r=>r.discord_id===id);
-    assert.equal(byId(discordMembers.a).result,'choose one role');assert.equal(byId(discordMembers.b).result,'confirmed');assert.equal(byId(discordMembers.c).result,'role or event full');assert.equal(byId(discordMembers.unknown).result,'unmatched');assert.equal(byId(stale).result,'refresh guild sign-in');
-    assert.equal((await f.DB.prepare('SELECT COUNT(*) n FROM event_signups').first()).n,1);
-    const announcement=state.calls.filter(c=>c.method==='PATCH').at(-1).body.content;assert(announcement.includes('Awaiting confirmation'));assert(announcement.includes('role or event full'));
+    assert.equal(byId(discordMembers.a).result,'confirmed');assert.equal(byId(discordMembers.b).result,'confirmed');assert.equal(byId(discordMembers.c).result,'role or event full');assert.equal(byId(discordMembers.unknown).result,'unmatched');assert.equal(byId(stale).result,'refresh guild sign-in');
+    assert.equal((await f.DB.prepare('SELECT COUNT(*) n FROM event_signups').first()).n,2);
+    const flexible=await f.DB.prepare('SELECT role,roles_json FROM event_signups WHERE user_id=?').bind(f.a.id).first();
+    assert.equal(flexible.role,'Damage');assert.deepEqual(JSON.parse(flexible.roles_json),['Tank','Damage']);
+    const announcement=state.calls.filter(c=>c.method==='PATCH').at(-1).body.content;assert(announcement.includes('also Tank'));assert(announcement.includes('Awaiting confirmation'));assert(announcement.includes('Charlie Example · Tank #1'));
     state.snapshot.Tank=[{id:discordMembers.a},{id:discordMembers.c}];await pollEvent(f,event);
     assert.equal((await f.DB.prepare('SELECT user_id FROM event_signups WHERE role=\'Tank\'').first()).user_id,f.c.id);
     state.snapshot.Tank=[{id:discordMembers.c}];await pollEvent(f,event);
@@ -926,4 +928,69 @@ test('Discord OAuth adopts only provider-owned manual characters and transfers t
     assert.equal((await f.DB.prepare('SELECT ownership_status FROM users WHERE id=?').bind(manual.participant_user_id).first()).ownership_status,'admin_mapped');assert.equal((await f.DB.prepare('SELECT COUNT(*) n FROM character_links WHERE character_id=104').first()).n,0);
     const me=await(await worker.fetch(f.b.request('/api/me'),f.env)).json();assert.deepEqual(me.characters.map(c=>c.id).sort(),[102,103]);
   });
+});
+
+test('Discord shows a named flexible queue on both event surfaces and promotes into exactly one released place',async()=>{
+  const f=await fixture(),event=await createEvent(f);
+  for(const key of ['a','b','c'])await link(f.DB,f[key].id,discordMembers[key],0,0);
+  const a={id:discordMembers.a},b={id:discordMembers.b},c={id:discordMembers.c,global_name:'Private nickname'};
+  await withEventDiscord({Tank:[a,c],Healer:[b,c]},async state=>{
+    await flushDiscord(f.env);await pollEvent(f,event);await syncOneScheduledEvent(f.env);
+    for(const text of [state.message.content,state.scheduled[0].description]){
+      assert.match(text,/Confirmed: 2\/5 · 3 open/);
+      assert.match(text,/Waiting list:\*\* 1/);
+      assert.match(text,/Charlie Example · Tank #1 \/ Healer #1/);
+      assert.doesNotMatch(text,/Private nickname/);
+    }
+    assert.match(state.message.content,/Remove all your reactions/);
+    assert.match(state.scheduled[0].description,new RegExp(eventMessage));
+    state.snapshot.Healer=[b];state.snapshot.Tank=[a];
+    await pollEvent(f,event);await syncOneScheduledEvent(f.env);
+    for(const text of [state.message.content,state.scheduled[0].description]){
+      assert.match(text,/Waiting list:\*\* 0/);assert.doesNotMatch(text,/Charlie Example/);
+    }
+    state.snapshot.Healer=[b,c];state.snapshot.Tank=[a,c];await pollEvent(f,event);
+    state.snapshot.Healer=[c];await pollEvent(f,event);await syncOneScheduledEvent(f.env);
+    for(const text of [state.message.content,state.scheduled[0].description]){
+      assert.match(text,/Healer\s+1\/1\s+0\s+Charlie Example \(also Tank\)/);
+      assert.match(text,/Waiting list:\*\* 0/);assert.match(text,/Confirmed: 2\/5/);
+    }
+    state.snapshot.Tank=[c];await pollEvent(f,event);await syncOneScheduledEvent(f.env);
+    assert.match(state.message.content,/Healer\s+1\/1\s+0\s+Charlie Example/);
+    state.snapshot.Healer=[];await pollEvent(f,event);await syncOneScheduledEvent(f.env);
+    assert.match(state.message.content,/Tank\s+1\/1\s+0\s+Charlie Example/);
+    assert.equal((await f.DB.prepare('SELECT COUNT(*) n FROM event_signups').first()).n,1);
+  });
+});
+
+test('web waiting entries refresh the Discord event even without a change to confirmed places',async()=>{
+  const f=await fixture(),event=await createEvent(f);
+  const save=async(u,body)=>{
+    const response=await worker.fetch(u.request('/api/hall/events/'+event.id,body),f.env);
+    assert.equal(response.status,200,await response.text());
+    await flushDiscord(f.env);await syncOneScheduledEvent(f.env);
+  };
+  await withEventDiscord({},async state=>{
+    await flushDiscord(f.env);
+    await save(f.a,{action:'join',character_id:101,roles:['Healer','Tank']});
+    await save(f.b,{action:'waitlist',character_id:102,roles:['Healer']});
+    for(const text of [state.message.content,state.scheduled[0].description]){
+      assert.match(text,/Alice Example \(also Tank\)/);assert.match(text,/Bob Example · Healer #1/);
+    }
+    await save(f.b,{action:'unwaitlist'});
+    for(const text of [state.message.content,state.scheduled[0].description]){
+      assert.doesNotMatch(text,/Bob Example/);assert.match(text,/Waiting list:\*\* 0/);
+    }
+  });
+});
+
+test('Discord summarises a long queue within both character limits and preserves tracker links',()=>{
+  const event={id:crypto.randomUUID(),title:'Long '.repeat(21),kind:'Dungeon',starts_at:new Date().toISOString(),location:'Inn '.repeat(25),capacity:5,status:'open',role_limits_json:'{"Tank":1,"Healer":1,"Damage":3}'};
+  const queue=Array.from({length:55},(_,i)=>({role:'Healer',roles:['Healer','Tank'],character_name:'A very long character name '+i,position:i+1,positions:{Healer:i+1,Tank:i+1}}));
+  const announcement=eventAnnouncement(event,[],[],null,'',queue);
+  const description=scheduledEventDescription(event,[],null,queue);
+  for(const [text,max] of [[announcement,2000],[description,1000]]){
+    assert.ok(text.length<=max);assert.match(text,/Waiting list:\*\* 55/);assert.match(text,/Healer #1 \/ Tank #1/);
+    assert.match(text,/\+\d+ more on the event board/);assert.ok(text.endsWith('Tracker event: '+event.id));
+  }
 });

@@ -1,15 +1,20 @@
 import {WebError} from './auth.mjs';
-import {roleLimits} from './events.mjs';
+import {roleLimits,savedRoles} from './events.mjs';
 
-export async function waitingMembers(env,userId){
-  const {results}=await env.DB.prepare(`SELECT event_id,role,character_name,user_id=? own,
+export async function waitingMembers(env,userId,eventId=null){
+  const {results}=await env.DB.prepare(`SELECT id,event_id,character_id,role,option_role,roles_json,character_name,user_id=? own,
     CASE WHEN discord_id IS NULL THEN 'web' ELSE 'discord' END source,
-    row_number() OVER(PARTITION BY event_id,CASE WHEN split_roles THEN role END ORDER BY id) position
-    FROM event_waitlist_active ORDER BY id`).bind(userId).all();
-  const queues=new Map();
-  for(const {event_id,own,...entry} of results){
-    if(!queues.has(event_id))queues.set(event_id,[]);
-    queues.get(event_id).push({...entry,own:Boolean(own)});
+    row_number() OVER(PARTITION BY event_id,CASE WHEN split_roles THEN option_role END ORDER BY id) position
+    FROM event_waitlist_options WHERE (? IS NULL OR event_id=?) AND (split_roles OR priority=0) ORDER BY id,priority`).bind(userId,eventId,eventId).all();
+  const queues=new Map(),entries=new Map();
+  for(const r of results){
+    if(!queues.has(r.event_id))queues.set(r.event_id,[]);
+    if(!entries.has(r.id)){
+      const entry={role:r.role,roles:savedRoles(r),character_name:r.character_name,character_id:r.character_id,
+        own:Boolean(r.own),source:r.source,position:r.position,positions:{}};
+      entries.set(r.id,entry);queues.get(r.event_id).push(entry);
+    }
+    entries.get(r.id).positions[r.option_role]=r.position;
   }
   return queues;
 }
@@ -24,16 +29,18 @@ function prune(env,eventId){
 }
 
 export async function enqueue(env,event,userId,characterId,role,discordId=null){
-  const limits=roleLimits(event),cap=limits?(limits[role]??0):event.capacity;
-  if(cap<1)return false;
-  const insert=env.DB.prepare(`INSERT OR IGNORE INTO event_waitlist(event_id,user_id,character_id,role,discord_id)
-    SELECT ?,?,?,?,? FROM events e WHERE e.id=? AND e.status='open'
+  const roles=Array.isArray(role)?role:[role],limits=roleLimits(event),encoded=JSON.stringify(roles);
+  if(!roles.length||roles.some(r=>limits&&!limits[r]))return false;
+  const insert=env.DB.prepare(`INSERT OR IGNORE INTO event_waitlist(event_id,user_id,character_id,role,discord_id,roles_json)
+    SELECT e.id,?,?,?,?,? FROM events e WHERE e.id=? AND e.status='open'
       AND datetime(e.starts_at,'+'||e.duration_minutes||' minutes')>datetime('now')
       AND NOT EXISTS(SELECT 1 FROM event_signups s WHERE s.event_id=e.id AND (s.user_id=? OR s.character_id=?))
       AND ((SELECT COUNT(*) FROM event_signups s WHERE s.event_id=e.id)>=e.capacity
-        OR (SELECT COUNT(*) FROM event_signups s WHERE s.event_id=e.id AND s.role=?)>=?
-        OR EXISTS(SELECT 1 FROM event_waitlist_active a WHERE a.event_id=e.id AND (a.split_roles=0 OR a.role=?)))`)
-    .bind(event.id,userId,characterId,role,discordId,event.id,userId,characterId,role,cap,role);
+        OR NOT EXISTS(SELECT 1 FROM json_each(?) j
+          WHERE (e.role_limits_json IS NULL OR
+            (SELECT COUNT(*) FROM event_signups s WHERE s.event_id=e.id AND s.role=j.value)<json_extract(e.role_limits_json,'$.'||j.value))
+          AND NOT EXISTS(SELECT 1 FROM event_waitlist_options a WHERE a.event_id=e.id AND (a.split_roles=0 OR a.option_role=j.value))))`)
+    .bind(userId,characterId,roles[0],discordId,encoded,event.id,userId,characterId,encoded);
   // Recheck ownership and current membership inside this transaction. Ignore
   // stale or repeated requests without losing the original queue position.
   const statements=[insert,prune(env,event.id)];
@@ -61,21 +68,24 @@ export async function withdraw(env,eventId,userId){
   return {message:'You left the waiting list.'};
 }
 
+const room=`(SELECT COUNT(*) FROM event_signups s WHERE s.event_id=q.event_id)<q.capacity
+  AND (SELECT COUNT(*) FROM event_signups s WHERE s.event_id=q.event_id AND s.role=q.option_role)<q.option_cap`;
+
 export async function advanceWaitlists(env,eventId=null){
-  // One INSERT takes a stable snapshot and fills every vacancy, even when
-  // multiple Worker invocations overlap. Shared-capacity events use global FIFO.
-  const promote=env.DB.prepare(`WITH ranked AS (
-    SELECT q.*,row_number() OVER(PARTITION BY event_id,role ORDER BY id) role_position
-    FROM event_waitlist_active q WHERE (? IS NULL OR event_id=?)
-  ), fitting AS (
-    SELECT r.*,row_number() OVER(PARTITION BY event_id ORDER BY id) overall_position
-    FROM ranked r WHERE role_position<=role_cap-(SELECT count(*) FROM event_signups s WHERE s.event_id=r.event_id AND s.role=r.role)
-  )
-  INSERT INTO event_signups(event_id,user_id,character_id,role,note,updated_at,source)
-    SELECT event_id,user_id,character_id,role,'Confirmed from the waiting list',?,
-      CASE WHEN discord_id IS NULL THEN 'web' ELSE 'discord' END
-    FROM fitting f WHERE overall_position<=capacity-(SELECT count(*) FROM event_signups s WHERE s.event_id=f.event_id)
-    ORDER BY id`).bind(eventId,eventId,new Date().toISOString());
-  const [,result]=await env.DB.batch([prune(env,eventId),promote]);
-  return changed(result);
+  await prune(env,eventId).run();
+  // One ordered batch per pass. Each insert sees the previous promotion and
+  // rechecks membership, remaining capacity, and queue order under the write lock.
+  const {results}=await env.DB.prepare(`SELECT DISTINCT q.id FROM event_waitlist_options q
+    WHERE (? IS NULL OR q.event_id=?) AND ${room} ORDER BY q.id LIMIT 40`).bind(eventId,eventId).all();
+  if(!results.length)return false;
+  const now=new Date().toISOString();
+  const promote=env.DB.prepare(`INSERT INTO event_signups(event_id,user_id,character_id,role,note,updated_at,source,roles_json)
+    SELECT q.event_id,q.user_id,q.character_id,q.option_role,'Confirmed from the waiting list',?,
+      CASE WHEN q.discord_id IS NULL THEN 'web' ELSE 'discord' END,q.roles_json
+    FROM event_waitlist_options q WHERE q.id=? AND ${room}
+    AND NOT EXISTS(SELECT 1 FROM event_waitlist_options earlier WHERE earlier.event_id=q.event_id AND earlier.id<q.id
+      AND (q.split_roles=0 OR earlier.option_role=q.option_role))
+    ORDER BY q.priority LIMIT 1`);
+  const saved=await env.DB.batch(results.map(row=>promote.bind(now,row.id)));
+  return saved.some(changed);
 }

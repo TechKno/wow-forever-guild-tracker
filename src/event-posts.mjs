@@ -3,8 +3,9 @@ import {CONFIG} from './config.mjs';
 import {discordAPI,discordConfig,DeliveryError} from './discord.mjs';
 import {ORIGIN,digest} from './auth.mjs';
 import {activeManualMappings} from './admin-mappings.mjs';
-import {signupStatement,roleLimits,eventInactive,eventTargetStatement,eventCleanupStatement} from './events.mjs';
-import {advanceWaitlists,enqueue} from './waitlist.mjs';
+import {signupStatement,savedRoles,roleLimits,eventInactive,eventTargetStatement,eventCleanupStatement} from './events.mjs';
+import {currentRolePreferences} from './character-roles.mjs';
+import {advanceWaitlists,enqueue,waitingMembers} from './waitlist.mjs';
 const epoch=()=>Math.floor(Date.now()/1000);
 const snowflake=v=>typeof v==='string'&&/^\d{15,22}$/.test(v);
 export const discordField=(value,max=120)=>Array.from(String(value||'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/[\\`*_~>|\[\]\(\)]/g,'\\$&')).slice(0,max).join('');
@@ -87,8 +88,11 @@ export const reactionRoles=event=>['Dungeon','Raid'].includes(event.kind)?[{emoj
 function signupTable(event, signups, budget){
   const limits=roleLimits(event),remaining=Math.max(0,event.capacity-signups.length);
   const rows=reactionRoles(event).map(({role})=>{
-    const names=signups.filter(signup=>signup.role===role).map(signup=>
-      String(signup.character_name||'Character unavailable').replace(/[\x00-\x1f\x7f-\x9f\x60]/g,' ').trim()||'Character unavailable');
+    const names=signups.filter(signup=>signup.role===role).map(signup=>{
+      const name=String(signup.character_name||'Character unavailable').replace(/[\x00-\x1f\x7f-\x9f\x60]/g,' ').trim()||'Character unavailable';
+      const other=(signup.roles||[]).filter(r=>r!==role&&reactionRoles(event).some(option=>option.role===r));
+      return name+(other.length?' (also '+other.join('/')+')':'');
+    });
     const limit=limits?.[role]??0;
     const open=limits?String(Math.max(0,Math.min(remaining,limit-names.length))):'—';
     return {role,names,shown:[],open,filled:limits?names.length+'/'+limit:String(names.length)};
@@ -112,19 +116,40 @@ function signupTable(event, signups, budget){
   }
   return render();
 }
-export function scheduledEventDescription(event, signups, announcement){
+export async function eventWaitingList(env,eventId){
+  return (await waitingMembers(env,null,eventId)).get(eventId)||[];
+}
+function waitingText(event,queue,budget){
+  const count=Array.isArray(queue)?queue.length:Number(queue)||0;
+  const title='**Waiting list:** '+count+(count?' · auto-confirm when a place opens':' · react for a full role to join');
+  if(!count||!Array.isArray(queue))return title;
+  const lines=[title],split=Boolean(roleLimits(event));
+  for(const q of queue){
+    const roles=q.roles||[q.role];
+    const positions=split?roles.map(r=>r+' #'+(q.positions?.[r]||q.position)).join(' / '):'#'+q.position+' '+roles.join('/');
+    const line='• '+discordField(q.character_name||'Guild member',36)+' · '+positions;
+    if(lines.join('\n').length+line.length+32>budget)break;
+    lines.push(line);
+  }
+  const hidden=count-(lines.length-1);
+  if(hidden)lines.push('+'+hidden+' more on the event board');
+  return lines.join('\n');
+}
+export function scheduledEventDescription(event,signups,announcement,queue=[]){
   const link=announcement||ORIGIN+'/guild#events';
-  const footer='Guild sign-ups: '+link+'\nTracker event: '+event.id;
-  const table=signupTable(event,signups,1000-footer.length-2);
+  const footer=(announcement?'React for all your roles here: ':'Guild sign-ups: ')+link+'\nTracker event: '+event.id;
+  const budget=1000-footer.length-6;
+  const waiting=waitingText(event,queue,Math.min(315,budget-signupTable(event,signups,0).length));
+  const table=signupTable(event,signups,budget-waiting.length);
   const details=[...eventGuideLines(event),event.description].filter(Boolean).map(line=>safe(line)).join('\n');
-  const intro=details.slice(0,Math.max(0,1000-table.length-footer.length-4)).replace(/[\uD800-\uDBFF\\]$/,'').trimEnd();
-  return [intro,table,footer].filter(Boolean).join('\n\n');
+  const intro=details.slice(0,Math.max(0,budget-table.length-waiting.length)).replace(/[\uD800-\uDBFF\\]$/,'').trimEnd();
+  return [intro,table,waiting,footer].filter(Boolean).join('\n\n');
 }
 export async function eventSignups(env,eventId){
   const result=await env.DB.prepare(
-    'SELECT json_extract(m.data,\'$.name\') character_name,s.role FROM event_signups s LEFT JOIN verified_membership m ON m.character_id=s.character_id AND m.generation=(SELECT published FROM sync WHERE id=1) WHERE s.event_id=? ORDER BY s.updated_at,s.character_id'
+    'SELECT json_extract(m.data,\'$.name\') character_name,s.role,s.roles_json FROM event_signups s LEFT JOIN verified_membership m ON m.character_id=s.character_id AND m.generation=(SELECT published FROM sync WHERE id=1) WHERE s.event_id=? ORDER BY s.updated_at,s.character_id'
   ).bind(eventId).all();
-  return result.results;
+  return result.results.map(r=>({character_name:r.character_name,role:r.role,roles:savedRoles(r)}));
 }
 export async function syncOneScheduledEvent(env){
   if(!env.DISCORD_BOT_TOKEN)return;
@@ -141,11 +166,11 @@ export async function syncOneScheduledEvent(env){
   ).bind(lease,now,now,now).first();
   if(!row)return;
   try{
-    const [event,signups,post,config]=await Promise.all([
+    const [event,signups,post,config,queue]=await Promise.all([
       env.DB.prepare('SELECT * FROM events WHERE id=?').bind(row.event_id).first(),
       eventSignups(env,row.event_id),
       env.DB.prepare('SELECT channel_id,message_id FROM discord_event_posts WHERE event_id=?').bind(row.event_id).first(),
-      discordConfig(env)
+      discordConfig(env),eventWaitingList(env,row.event_id)
     ]);
     if(eventInactive(event))return;
     const target=await eventTarget(env,event.id,config,post?.channel_id||config.events_channel_id);
@@ -156,7 +181,7 @@ export async function syncOneScheduledEvent(env){
       throw new DeliveryError('Scheduled event ownership could not be verified',409);
     const announcement=post?.channel_id===target.channel_id&&snowflake(post.channel_id)&&snowflake(post.message_id)
       ? 'https://discord.com/channels/'+target.guild_id+'/'+post.channel_id+'/'+post.message_id : null;
-    const description=scheduledEventDescription(event,signups,announcement);
+    const description=scheduledEventDescription(event,signups,announcement,queue);
     const current=await env.DB.prepare(
       'SELECT e.* FROM events e JOIN discord_events d ON d.event_id=e.id WHERE e.id=? AND d.discord_id=? AND d.signup_revision=? AND d.signup_lease_until=?'
     ).bind(event.id,row.discord_id,row.signup_revision,lease).first();
@@ -181,24 +206,25 @@ export function eventAnnouncement(event,signups,pending=[],scheduled=null,guild=
   const roles=reactionRoles(event),cancelled=event.status!=='open';
   const heading=[`**${cancelled?'CANCELLED · ':''}${safe(event.title)}**`,`${safe(event.kind)} · <t:${Math.floor(Date.parse(event.starts_at)/1000)}:F> · ${event.duration_minutes||120} minutes`,event.location?'Meet at '+safe(event.location):''].filter(Boolean).join('\n');
   const lines=[];
-  if(waiting&&!cancelled)lines.push(`**Waiting list:** ${waiting} (role or event full). See your position on the site.`);
   if(pending.length)lines.push('**Awaiting confirmation:** '+pending.slice(0,3).map(s=>`${discordField(s.display_name,32)} (${discordField(s.result,24)})`).join(', ')+(pending.length>3?` +${pending.length-3} more`:''));
-  if(!cancelled)lines.push('',`React ${roles.map(r=>r.emoji+' '+r.role).join(' / ')} to sign up. Full roles join the waiting list and confirm automatically. Keep one reaction. Remove it to withdraw.`, 'Match your character with one-time '+CONFIG.discord.botName+' authorisation or ask a guild administrator to assign it. Your existing WoW ↔ Discord connection stays in place. Unmatched reactions wait for confirmation.', 'Website choices stay in place until you change your reaction. Reaction checks run each minute; several events may take longer.');
+  if(!cancelled)lines.push('',`React ${roles.map(r=>r.emoji+' '+r.role).join(' / ')} for every role you can play. One spot per player. All full? You’ll be queued for the first opening. Remove all your reactions to withdraw.`, 'Match your character with one-time '+CONFIG.discord.botName+' authorisation or ask a guild administrator to assign it. Unmatched reactions wait for confirmation.', 'Your website choices stay until you change your reactions. Updates may take a few minutes.');
   const footer=[scheduled?`Discord event: https://discord.com/events/${guild}/${scheduled}`:'',`Character choices and sign-ups: ${ORIGIN}/guild#events`,`Tracker event: ${event.id}`].filter(Boolean).join('\n');
   const tail=[...lines.filter(Boolean),footer].join('\n');
-  const budget=2000-heading.length-tail.length-4;
+  const budget=2000-heading.length-tail.length-8;
+  const minimum=signupTable(event,signups,0).length;
+  const names=cancelled?'':waitingText(event,waiting,Math.min(520,Math.floor((budget-minimum)*.6)));
   const details=[...eventGuideLines(event),event.description].filter(Boolean).map(line=>discordField(line,150)).join('\n');
-  const table=signupTable(event,signups,budget-Math.min(details.length,360));
-  const intro=details.slice(0,Math.max(0,budget-table.length-2)).replace(/[\uD800-\uDBFF\\]$/,'').trimEnd();
-  return [heading,table,intro,tail].filter(Boolean).join('\n\n');
+  const table=signupTable(event,signups,budget-names.length-Math.min(details.length,200));
+  const intro=details.slice(0,Math.max(0,budget-table.length-names.length)).replace(/[\uD800-\uDBFF\\]$/,'').trimEnd();
+  return [heading,table,names,intro,tail].filter(Boolean).join('\n\n');
 }
 async function announcementData(env,event){
   const [signups,pending,scheduled,queue]=await Promise.all([
     eventSignups(env,event.id),
     env.DB.prepare("SELECT display_name,result FROM discord_event_reactions r WHERE event_id=? AND signature<>'' AND result NOT IN ('confirmed','removed') AND NOT EXISTS(SELECT 1 FROM event_waitlist_active q WHERE q.event_id=r.event_id AND q.user_id=r.user_id) ORDER BY first_seen LIMIT 20").bind(event.id).all(),
     env.DB.prepare('SELECT discord_id FROM discord_events WHERE event_id=?').bind(event.id).first(),
-    env.DB.prepare('SELECT COUNT(*) n FROM event_waitlist_active WHERE event_id=?').bind(event.id).first()
-  ]);const config=await discordConfig(env);return eventAnnouncement(event,signups,pending.results,scheduled?.discord_id,config.guild_id,queue.n);
+    eventWaitingList(env,event.id)
+  ]);const config=await discordConfig(env);return eventAnnouncement(event,signups,pending.results,scheduled?.discord_id,config.guild_id,queue);
 }
 async function seedReactions(env,event,post){
   if(eventInactive(event))return;
@@ -258,26 +284,36 @@ export async function pollOneEventPost(env){
       if(!existing||existing.manual&&r.preferred)matches.set(r.discord_id,{user_id:r.participant_user_id,char,checked:0,trusted:true,manual:true});
     }
     const ids=new Set([...current.keys(),...old.keys()]),changes=[];
-    for(const id of ids){const previous=old.get(id),value=current.get(id),signature=value?[...value.roles].sort().join('|'):'',match=matches.get(id);if(!previous||previous.signature!==signature||previous.user_id!==(match?.user_id||null)||(!previous.handled&&!previous.queued))changes.push({id,previous,value,signature,match});}
-    changes.sort((a,b)=>(a.previous?.last_seen||0)-(b.previous?.last_seen||0)||a.id.localeCompare(b.id));
+    for(const id of ids){const previous=old.get(id),value=current.get(id),signature=value?[...value.roles].sort().join('|'):'',match=matches.get(id);if(!previous||previous.result==='choose one role'||previous.signature!==signature||previous.user_id!==(match?.user_id||null)||(!previous.handled&&!previous.queued))changes.push({id,previous,value,signature,match});}
+    changes.sort((a,b)=>(a.previous?.last_seen||0)-(b.previous?.last_seen||0)||(a.value?.roles.size||0)-(b.value?.roles.size||0)||a.id.localeCompare(b.id));
+    const preferences=changes.some(c=>c.value?.roles.size>1)?await currentRolePreferences(env):new Map();
     for(const {id,previous,value,signature,match}of changes.slice(0,10)){
-      let result=signature?'unmatched':'removed',handled=1;const roles=value?[...value.roles]:[];
+      const limits=roleLimits(event),roles=value?[...value.roles].filter(r=>!limits||limits[r]>0):[];
+      let result=signature?'unmatched':'removed',handled=1;
       if(previous?.user_id&&(previous.signature!==signature||previous.user_id!==match?.user_id)){
         await env.DB.prepare('DELETE FROM event_waitlist WHERE event_id=? AND user_id=? AND discord_id=?').bind(event.id,previous.user_id,id).run();
       }
-      if(previous?.user_id&&(!signature||previous.user_id!==match?.user_id||roles.length!==1))await env.DB.prepare("DELETE FROM event_signups WHERE event_id=? AND user_id=? AND source='discord'").bind(event.id,previous.user_id).run();
-      if(signature&&roles.length!==1)result='choose one role';
+      if(previous?.user_id&&(!signature||previous.user_id!==match?.user_id||!roles.length))
+        await env.DB.prepare("DELETE FROM event_signups WHERE event_id=? AND user_id=? AND source='discord'").bind(event.id,previous.user_id).run();
+      if(signature&&!roles.length)result='role unavailable';
       else if(signature&&match){
-        const current=await env.DB.prepare('SELECT character_id FROM event_signups WHERE event_id=? AND user_id=?').bind(event.id,match.user_id).first();let character=match.char;
-          if(current){const owned=linked.find(r=>r.user_id===match.user_id&&JSON.parse(r.data).id===current.character_id);if(owned)character=JSON.parse(owned.data);}
-          const trusted=manualRows.some(r=>r.discord_id===id&&r.participant_user_id===match.user_id&&r.character_id===character.id);
-          if(!trusted&&match.checked<now-86400){result='refresh guild sign-in';handled=0;}else{
-          const saved=await signupStatement(env,event,match.user_id,character.id,roles[0],'Joined using a Discord reaction','discord').run();
+        const current=await env.DB.prepare('SELECT character_id,role,source FROM event_signups WHERE event_id=? AND user_id=?').bind(event.id,match.user_id).first();
+        const owned=current&&linked.find(r=>r.user_id===match.user_id&&JSON.parse(r.data).id===current.character_id);
+        const character=owned?JSON.parse(owned.data):match.char;
+        const trusted=manualRows.some(r=>r.discord_id===id&&r.participant_user_id===match.user_id&&r.character_id===character.id);
+        // Adding another reaction offers cover without moving an existing player.
+        // Discord supplies sets, so use the saved primary for a fresh sign-up.
+        const primary=roles.includes(current?.role)?current.role:preferences.get(character.id)?.primary_role;
+        if(roles.includes(primary))roles.unshift(...roles.splice(roles.indexOf(primary),1));
+        const released=current?.source==='discord'&&!roles.includes(current.role);
+        if(released)await env.DB.prepare("DELETE FROM event_signups WHERE event_id=? AND user_id=? AND role=? AND source='discord'").bind(event.id,match.user_id,current.role).run();
+        if(!trusted&&match.checked<now-86400){result='refresh guild sign-in';handled=0;}
+        else{
+          const saved=await signupStatement(env,event,match.user_id,character.id,roles,'Joined using a Discord reaction','discord').run();
           if(Number(saved.meta?.changes??saved.changes??0)>0)result='confirmed';
           else{
-            result='role or event full';
-            handled=0;
-            if(!current)await enqueue(env,event,match.user_id,character.id,roles[0],id);
+            result='role or event full';handled=0;
+            if(!current||released)await enqueue(env,event,match.user_id,character.id,roles,id);
           }
         }
       }

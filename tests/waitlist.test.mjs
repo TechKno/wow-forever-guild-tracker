@@ -45,7 +45,8 @@ async function fixture(limits={Tank:1,Healer:1,Damage:1}){
   const enrolled=()=>raw.prepare('SELECT character_id FROM event_signups ORDER BY character_id').all().map(row=>row.character_id);
   const waiting=()=>raw.prepare('SELECT character_id FROM event_waitlist ORDER BY id').all().map(row=>row.character_id);
   const view=async n=>(await hallView(request(n),env)).events[0];
-  return {env,raw,event,run,enrolled,waiting,view};
+  const choose=(n,action,roles,character_id=n)=>mutateHall(request(n,{action,roles,character_id}),env);
+  return {env,raw,event,run,enrolled,waiting,view,choose};
 }
 
 test('only eligible full roles accept waiting requests and a role change promotes the next person',async()=>{
@@ -59,8 +60,8 @@ test('only eligible full roles accept waiting requests and a role change promote
   await run(2,'waitlist');await run(3,'waitlist');
   await assert.rejects(run(2,'waitlist'),/full role/);
   assert.deepEqual((await view(3)).waitlist,[
-    {character_name:'Sample 2',role:'Tank',source:'web',position:1,own:false},
-    {character_name:'Sample 3',role:'Tank',source:'web',position:2,own:true}
+    {character_id:2,character_name:'Sample 2',role:'Tank',roles:['Tank'],positions:{Tank:1},source:'web',position:1,own:false},
+    {character_id:3,character_name:'Sample 3',role:'Tank',roles:['Tank'],positions:{Tank:2},source:'web',position:2,own:true}
   ]);
   await run(2,'unwaitlist');await run(2,'waitlist');
   assert.deepEqual(waiting(),[3,2]);
@@ -134,7 +135,7 @@ test('Discord and website share one queue, withdrawal and automatic promotion up
     assert.equal(raw.prepare('SELECT last_error FROM discord_event_posts').get().last_error,null);
   }
   await run(1,'join');await poll();
-  assert.deepEqual(waiting(),[2]);assert.match(announcement,/Waiting list:\*\* 1/);
+  assert.deepEqual(waiting(),[2]);assert.match(announcement,/Waiting list:\*\* 1/);assert.match(announcement,/Sample 2 · Tank #1/);
   assert.equal((await view(2)).pending_reactions.length,0);
   reacted=false;await poll();assert.deepEqual(waiting(),[]);
   reacted=true;await poll();await run(3,'waitlist');await run(1,'leave');
@@ -142,7 +143,7 @@ test('Discord and website share one queue, withdrawal and automatic promotion up
   assert.equal(raw.prepare('SELECT source FROM event_signups').get().source,'discord');
   assert.equal(raw.prepare('SELECT result FROM discord_event_reactions').get().result,'confirmed');
   reacted=false;await poll();assert.deepEqual(enrolled(),[3]);assert.deepEqual(waiting(),[]);
-  assert.match(announcement,/Sample 3/);assert.doesNotMatch(announcement,/Waiting list:/);
+  assert.match(announcement,/Sample 3/);assert.match(announcement,/Waiting list:\*\* 0/);
   assert.ok(raw.prepare('SELECT signup_revision FROM discord_events').get().signup_revision>=6);
   assert.equal(raw.prepare("SELECT count(*) n FROM discord_outbox WHERE kind='event_post'").get().n>0,true);
   assert.ok(eventAnnouncement(event,[],[],null,'',1).length<=2000);
@@ -158,12 +159,60 @@ test('waiting controls support mobile role selection and escape member names',()
   const {controls,render}=window.GuildWaitlist;
   const options=controls(event,roles);
   assert.match(options,/Tank \(1\/1\) · Waiting list/);assert.match(options,/Damage \(0\/0\) · Unavailable/);
-  const button={dataset:{action:'join',signupDefault:'join'}};
-  const select={value:'Tank',selectedOptions:[{hasAttribute:()=>true}],closest:()=>({querySelector:()=>button})};
-  listeners.change({target:{closest:()=>select}});assert.equal(button.dataset.action,'waitlist');
-  select.value='Healer';select.selectedOptions[0].hasAttribute=()=>false;
-  listeners.change({target:{closest:()=>select}});assert.equal(button.dataset.action,'join');
+  assert.equal((options.match(/type="checkbox"/g)||[]).length,3);
+  assert.match(options,/data-role-primary/);assert.match(options,/value="Damage"[^>]*disabled/);
   event.waitlist.push({role:'Tank',character_name:'<test>',position:1,own:true});
   const panel=render(event,roles);
   assert.match(panel,/&lt;test&gt;/);assert.doesNotMatch(panel,/<test>/);assert.match(panel,/Leave waiting list/);
+});
+
+test('multiple event choices prefer the first free role and hold one place across edits',async()=>{
+  const {view,choose,run,enrolled,waiting,raw}=await fixture();
+  await run(1,'join','Tank');
+  await choose(2,'join',['Tank','Healer','Damage']);
+  let party=await view(2),own=party.signups.find(s=>s.own);
+  assert.equal(own.role,'Healer');assert.deepEqual(own.roles,['Tank','Healer','Damage']);
+  assert.equal(party.signups.length,2);assert.deepEqual(waiting(),[]);
+  await choose(2,'join',['Damage','Tank']);
+  assert.equal((await view(2)).signups.find(s=>s.own).role,'Damage');
+  assert.deepEqual(enrolled(),[1,2]);
+  await choose(2,'join',['Damage','Healer']);
+  own=(await view(2)).signups.find(s=>s.own);
+  assert.deepEqual(own.roles,['Damage','Healer']);
+  await assert.rejects(choose(2,'join',['Tank']),/full/);
+  assert.equal((await view(2)).signups.find(s=>s.own).role,'Damage');
+  for(const roles of [[],['Damage','Damage'],['Tank','Social'],['Healer',23],null,'Tank']){
+    await assert.rejects(choose(3,'join',roles));
+  }
+  await assert.rejects(choose(3,'join',['Healer'],2),/verified guild characters/);
+  assert.equal(raw.prepare('SELECT COUNT(*) n FROM event_signups WHERE user_id=?').get('user-2').n,1);
+});
+
+test('one flexible waiting entry has independent positions and accepts the earliest matching vacancy',async()=>{
+  const {run,choose,waiting,view,raw,env,enrolled}=await fixture();
+  await run(1,'join','Tank');await run(2,'join','Healer');
+  await assert.rejects(choose(4,'waitlist',['Tank','Damage']),/full role/);
+  await run(3,'waitlist','Tank');
+  await choose(4,'waitlist',['Tank','Healer']);
+  await run(5,'waitlist','Healer');
+  const q=(await view(4)).waitlist.find(r=>r.own);
+  assert.deepEqual(q.positions,{Tank:2,Healer:1});assert.deepEqual(waiting(),[3,4,5]);
+  raw.exec('DELETE FROM event_signups');
+  await Promise.all([advanceWaitlists(env),advanceWaitlists(env)]);
+  assert.deepEqual(enrolled(),[3,4]);assert.deepEqual(waiting(),[5]);
+  const saved=(await view(4)).signups.find(s=>s.own);
+  assert.equal(saved.role,'Healer');assert.deepEqual(saved.roles,['Tank','Healer']);
+  await run(3,'leave');assert.deepEqual(enrolled(),[4]);assert.deepEqual(waiting(),[5]);
+  await run(4,'leave');assert.deepEqual(enrolled(),[5]);assert.deepEqual(waiting(),[]);
+});
+
+test('shared capacity ranks one flexible player only once and respects existing legacy choices',async()=>{
+  const {run,choose,waiting,view,raw}=await fixture(null);
+  await run(1,'join');await run(2,'join');
+  raw.exec('UPDATE event_signups SET roles_json=NULL');
+  assert.deepEqual((await view(1)).signups.find(s=>s.own).roles,['Tank']);
+  await choose(3,'waitlist',['Damage','Tank','Healer']);await run(4,'waitlist');
+  assert.deepEqual((await view(3)).waitlist.map(r=>r.position),[1,2]);
+  await run(1,'leave');
+  assert.deepEqual(waiting(),[4]);assert.equal((await view(3)).signups.find(s=>s.own).role,'Damage');
 });

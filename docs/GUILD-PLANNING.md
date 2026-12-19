@@ -10,7 +10,13 @@ Members tick every suitable time or choose **None work for me**. Each account ge
 
 Only the host can turn a poll into an event. Choose **Schedule or close**, select a time and confirm. Event creation uses the same quota and Discord settings as the regular organiser. People still choose their own character and role after scheduling. The host or an administrator can close the poll without creating an event. Daily maintenance clears old polls and replies about 30 days after closure, scheduling or expiry.
 
-For a full party or role, choose **Join waiting list** or react to the connected Discord announcement. One account can hold a single place per event. Openings automatically go to the earliest eligible queued player for that role. Events without role limits use one shared queue. Moving to an open role releases the waiting place. Withdraw on the website or remove the reaction for a Discord entry. Discord updates use the normal background checks. The event announcement shows the waiting count. The website shows names and positions.
+Tick every role you would play for this event. With more than one selected, choose your preferred role. You take exactly one place. If your first choice is full, the organiser tries the other roles you selected. The confirmed roster shows your assigned role and any other roles you can cover. Use **Update sign-up** to change these choices. Your character's general preferences stay unchanged.
+
+When all selected roles are full, choose **Join waiting list**. One entry covers all selected roles. The first suitable vacancy goes to the earliest eligible person. Where roles have separate limits, a member can be first for one role and second for another. Shared-capacity events use a single queue. Taking an open place removes all your waiting positions. To change a queued selection on the website while all choices remain full, leave and rejoin the queue.
+
+In Discord, react on the bot's announcement for each role you can play. A matching Discord link or administrator mapping is required. A new signup uses the character's saved primary role when selected, then the available roles in the announcement's order. Adding a reaction keeps an existing confirmed role if still selected. If all roles are full the reaction joins the queue automatically. Remove every role reaction to withdraw a Discord entry. Changing a queued combination starts a new queue entry. Use the website to leave a website entry.
+
+The Discord announcement and scheduled event show waiting names, roles and queue positions. Long lists show the first entries and the number remaining. Follow the event board link for the full list. Discord updates run on the regular background checks.
 
 ## Recipe book and crafting requests
 
@@ -30,4 +36,4 @@ The Guild Gazette opens from the noticeboard or the Weekly newspaper menu. Each 
 
 ## Upgrade
 
-Use the existing [Cloudflare](CLOUDFLARE.md) or [self-hosting](SELF-HOSTING.md) migration process. Apply migrations 0031–0034 before serving the updated Worker or running scheduled tasks. The numbering gap is intentional. No new secrets, bot permissions, external writers or scheduled jobs are required. Run the usual release checks and test sign-in, a poll, a full role and a contribution in a separate test guild before using real events.
+Use the existing [Cloudflare](CLOUDFLARE.md) or [self-hosting](SELF-HOSTING.md) migration process. Apply migrations 0031–0035 before serving the updated Worker or running scheduled tasks. The numbering gap is intentional. No new secrets, bot permissions, external writers or scheduled jobs are required. Run the usual release checks and test sign-in, a poll, a full role and a contribution in a separate test guild before using real events.

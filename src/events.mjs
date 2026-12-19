@@ -11,17 +11,26 @@ export function eventCleanupStatement(env,id){
     ON CONFLICT(id) DO UPDATE SET status='pending',next_at=0,last_error=NULL WHERE discord_outbox.status IN ('sent','skipped','failed')`)
     .bind('event-cleanup:'+id,id,new Date().toISOString());
 }
+export function savedRoles(row){
+  const list=row.roles_json?JSON.parse(row.roles_json):null;
+  return Array.isArray(list)&&list.includes(row.role)?list:[row.role];
+}
 export function signupStatement(env,event,userId,characterId,role,note='',source='web'){
-  const limits=roleLimits(event),cap=limits?(limits[role]??0):event.capacity;
-  return env.DB.prepare(`INSERT INTO event_signups(event_id,user_id,character_id,role,note,updated_at,source)
-    SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM events WHERE id=? AND status='open' AND datetime(starts_at,'+'||duration_minutes||' minutes')>datetime('now'))
+  const roles=JSON.stringify(Array.isArray(role)?role:[role]);
+  // Evaluate capacity, queue priority and all alternatives in the same write.
+  return env.DB.prepare(`INSERT INTO event_signups(event_id,user_id,character_id,role,note,updated_at,source,roles_json)
+    SELECT e.id,?,?,j.value,?,?,?,? FROM events e JOIN json_each(?) j WHERE e.id=? AND e.status='open'
+    AND datetime(e.starts_at,'+'||e.duration_minutes||' minutes')>datetime('now')
     AND (EXISTS(SELECT 1 FROM character_links l JOIN verified_membership m ON m.character_id=l.character_id AND m.generation=(SELECT published FROM sync WHERE id=1) WHERE l.user_id=? AND l.character_id=?) OR (?='discord' AND EXISTS(SELECT 1 FROM admin_discord_mappings a JOIN verified_membership m ON m.character_id=a.character_id AND m.generation=(SELECT published FROM sync WHERE id=1) WHERE a.participant_user_id=? AND a.character_id=? AND NOT EXISTS(SELECT 1 FROM character_links l WHERE l.character_id=a.character_id AND l.user_id<>a.participant_user_id) AND NOT EXISTS(SELECT 1 FROM discord_links d WHERE (d.discord_id=a.discord_id AND d.user_id<>a.participant_user_id) OR (d.user_id=a.participant_user_id AND d.discord_id<>a.discord_id)))))
-    AND NOT EXISTS(SELECT 1 FROM event_signups WHERE event_id=? AND character_id=? AND user_id<>?)
-    AND (SELECT COUNT(*) FROM event_signups WHERE event_id=? AND user_id<>?)<?
-    AND (SELECT COUNT(*) FROM event_signups WHERE event_id=? AND role=? AND user_id<>?)<?
-    AND (NOT EXISTS(SELECT 1 FROM event_waitlist_active q WHERE q.event_id=? AND (q.split_roles=0 OR q.role=?))
-      OR EXISTS(SELECT 1 FROM event_signups s WHERE s.event_id=? AND s.user_id=? AND (?=0 OR s.role=?)))
-    ON CONFLICT(event_id,user_id) DO UPDATE SET character_id=excluded.character_id,role=excluded.role,note=excluded.note,updated_at=excluded.updated_at,source=excluded.source`)
-    .bind(event.id,userId,characterId,role,note,new Date().toISOString(),source,event.id,userId,characterId,source,userId,characterId,event.id,characterId,userId,event.id,userId,event.capacity,event.id,role,userId,cap,
-      event.id,role,event.id,userId,limits?1:0,role);
+    AND NOT EXISTS(SELECT 1 FROM event_signups WHERE event_id=e.id AND character_id=? AND user_id<>?)
+    AND (SELECT COUNT(*) FROM event_signups WHERE event_id=e.id AND user_id<>?)<e.capacity
+    AND (SELECT COUNT(*) FROM event_signups WHERE event_id=e.id AND role=j.value AND user_id<>?)<
+        CASE WHEN e.role_limits_json IS NULL THEN e.capacity ELSE COALESCE(json_extract(e.role_limits_json,'$.'||j.value),0) END
+    AND (NOT EXISTS(SELECT 1 FROM event_waitlist_options q WHERE q.event_id=e.id AND (q.split_roles=0 OR q.option_role=j.value))
+      OR EXISTS(SELECT 1 FROM event_signups s WHERE s.event_id=e.id AND s.user_id=? AND (e.role_limits_json IS NULL OR s.role=j.value)))
+    ORDER BY j.key LIMIT 1
+    ON CONFLICT(event_id,user_id) DO UPDATE SET character_id=excluded.character_id,role=excluded.role,note=excluded.note,
+      updated_at=excluded.updated_at,source=excluded.source,roles_json=excluded.roles_json`)
+    .bind(userId,characterId,note,new Date().toISOString(),source,roles,roles,event.id,
+      userId,characterId,source,userId,characterId,characterId,userId,userId,userId,userId);
 }
