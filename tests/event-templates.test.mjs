@@ -35,14 +35,16 @@ test('catalogue retains source confidence and differentiates announced content f
   const invalid=catalogue();invalid.templates.push(invalid.templates[0]);assert.throws(()=>eventTemplateCatalogue(invalid));
   const unsafe=catalogue();unsafe.templates[0].sources.push({title:'Bad source',url:'javascript:alert(1)'});assert.equal(eventTemplateCatalogue(unsafe).templates[0].sources.length,1);
   const dungeons=eventTemplateCatalogue().templates.filter(row=>row.kind==='Dungeon');
-  assert.equal(dungeons.length,35);
+  assert.equal(dungeons.filter(row=>!row.route_of).length,35);
+  assert.equal(dungeons.filter(row=>row.route_of).length,8);
   assert.equal(dungeons.filter(row=>row.capacity_status==='verified'&&row.capacity===5).length,9);
-  assert.equal(dungeons.filter(row=>row.capacity_status==='group_finder'&&row.recommended_level_status==='group_finder').length,26);
+  assert.equal(dungeons.filter(row=>row.capacity_status==='group_finder'&&row.recommended_level_status==='group_finder'&&!row.route_of).length,26);
   const upper=eventTemplateSettings({template_id:'upper-blackrock-spire'});
   assert.equal(upper.capacity,10);
   assert.deepEqual(upper.role_limits,{Tank:2,Healer:2,Damage:6});
   assert.deepEqual(upper.template_guidance.recommended_level,{min:59,max:60});
-  assert.equal(upper.template_guidance.minimum_level,null);
+  assert.equal(upper.template_guidance.minimum_level,48);
+  assert.equal(upper.template_guidance.minimum_level_status,'guide');
   assert(eventGuideLines({template_guidance:upper.template_guidance}).some(line=>line.includes('59–60 · Forever Group Finder')));
   const lower=dungeons.find(row=>row.id==='lower-blackrock-spire');
   assert.equal(lower.capacity,5);
@@ -102,6 +104,43 @@ test('raid role limits are enforced atomically for website and Discord signup st
 test('raid announcements use combat reactions, exact role quotas and qualified level guidance',()=>{
   const settings=eventTemplateSettings({template_id:'fixture-raid'},catalogue()),event={id:'11111111-1111-4111-8111-111111111111',title:'Fixture raid',kind:'Raid',capacity:20,starts_at:new Date(Date.now()+3600000).toISOString(),status:'open',duration_minutes:180,role_limits_json:JSON.stringify(settings.role_limits),template_json:JSON.stringify(settings.template_guidance)};
   assert.deepEqual(reactionRoles(event).map(value=>value.role),['Tank','Healer','Damage']);
-  const announcement=eventAnnouncement(event,[]);assert.match(announcement,/Tank\s+0\/2\s+2\s+—/);assert.match(announcement,/Healer\s+0\/5\s+5\s+—/);assert.match(announcement,/Damage\s+0\/13\s+13\s+—/);assert.match(announcement,/Minimum entry level has not been verified/);assert.match(announcement,/Recommended levels 60–60/);assert.match(announcement,/Announced content/);assert(announcement.length<=2000);assert.equal(announcement.trimEnd().split('\n').at(-1),'Tracker event: '+event.id);
+  const announcement=eventAnnouncement(event,[]);assert.match(announcement,/Tank\s+0\/2\s+2\s+—/);assert.match(announcement,/Healer\s+0\/5\s+5\s+—/);assert.match(announcement,/Damage\s+0\/13\s+13\s+—/);assert.match(announcement,/Minimum entry level has not been verified/);assert.match(announcement,/Recommended level 60/);assert.match(announcement,/Announced content/);assert(announcement.length<=2000);assert.equal(announcement.trimEnd().split('\n').at(-1),'Tracker event: '+event.id);
   assert.equal(eventGuideLines({}).length,0);
+});
+
+test('live raids and optional routes survive planning, saving and Discord formatting',()=>{
+  const {templates}=eventTemplateCatalogue(),lookup=id=>templates.find(t=>t.id===id);
+  const raids=templates.filter(t=>t.kind==='Raid');
+  assert.deepEqual(raids.map(t=>[t.id,t.status,t.capacity]),[['barrow-deeps','available',10],['hyjal-summit','available',20],['onyxias-lair','available',40]]);
+  assert.match(lookup('barrow-deeps').access,/Brooch of the Wardens/);
+  assert.match(lookup('onyxias-lair').access,/Every raider.*Drakefire Amulet/);
+  assert.equal(lookup('deadmines').minimum_level,10);
+  assert.equal(lookup('deadmines').recommended_level.min,17);
+  assert.equal(lookup('maraudon').minimum_level,null);
+  assert.match(lookup('blackrock-depths').entry_note,/disagree/);
+  assert.match(lookup('maraudon-princess').access,/Scepter/);
+  assert.match(lookup('blackrock-depths-prison').access,/Prison Cell Key/);
+  for(const t of templates){
+    const saved=eventTemplateSettings({template_id:t.id,access:'arbitrary client note',minimum_level_status:'verified'});
+    const guide=eventTemplateGuidance({template_json:JSON.stringify(saved.template_guidance)});
+    assert.equal(guide.access,t.access);assert.equal(guide.minimum_level_status,t.minimum_level_status);
+    assert.equal(guide.route_of,t.route_of);
+    if(t.route_of){
+      const parent=lookup(t.route_of);assert(parent);
+      assert.deepEqual(t.role_limits,parent.role_limits);assert.deepEqual(t.recommended_level,parent.recommended_level);
+      assert.equal(t.minimum_level,parent.minimum_level);assert.equal(t.capacity,parent.capacity);
+    }
+    const lines=eventGuideLines({template_guidance:guide}).join('\n');
+    if(t.access)assert(lines.includes(t.access));
+    assert.doesNotMatch(lines,/Announced content|not open as of/);
+  }
+});
+test('pre-launch raid plans display current access while retaining custom settings',()=>{
+  const prior={...template,id:'onyxias-lair',notes:'Announced to unlock on 9 December 2026',minimum_level:57,minimum_level_source:'member',minimum_level_status:'guide'};
+  const event={template_json:JSON.stringify(prior)};
+  const display=eventTemplateGuidance(event);
+  assert.equal(display.status,'available');assert.equal(display.minimum_level,57);assert.equal(display.capacity,20);
+  assert.equal(display.minimum_level_source,'member');assert.match(display.access,/Drakefire Amulet/);
+  assert.doesNotMatch(eventGuideLines(event).join(' '),/Announced/);
+  assert.equal(event.template_json,JSON.stringify(prior));
 });

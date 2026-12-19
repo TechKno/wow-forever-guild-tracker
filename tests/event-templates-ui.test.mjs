@@ -66,3 +66,24 @@ test('selected composer guidance retains attunement notes and safe sources witho
 test('event composer integration serializes editable plans, resets after success and offers combat-only raid roles',()=>{
   assert.match(hall,/if\(tab==='events'\)window\.GuildEventTemplates\?\.load\(\)/);assert.match(hall,/GuildEventTemplates\?\.read\(form,data\)/);assert.match(hall,/if\(kind==='events'\)window\.GuildEventTemplates\?\.afterReset\(\)/);assert.match(hall,/\['Dungeon','Raid'\]\.includes\(event.kind\)/);assert.match(hall,/GuildEventTemplates\?\.eventGuidance\(event\)/);assert.match(css,/@media\(max-width:480px\)/);assert.match(css,/grid-template-columns:minmax\(0,1fr\)/);assert.match(css,/prefers-reduced-motion/);
 });
+
+test('signup advice distinguishes levels, unknown data and access without certifying an attunement',()=>{
+  const {levelFit,readiness}=fixture().api;
+  const plan=template('guided',{minimum_level:10,minimum_level_status:'guide',access:'Collect a key'});
+  for(const [current,tone] of [[null,'unknown'],[9,'below'],[10,'caution'],[17,'ready'],[26,'ready'],[27,'above']])
+    assert.equal(levelFit(plan,{level:current}).tone,tone);
+  assert.equal(levelFit(null,{level:10}),null);
+  assert.match(readiness(plan,{level:18,name:'<img>'}),/Keys and quest progress are not checked/);
+  assert.doesNotMatch(readiness(plan,{level:18,name:'<img>'}),/<img>/);
+  assert.match(readiness({...plan,minimum_level_source:'member'},{level:8}),/host minimum/);
+  assert.match(readiness({...plan,minimum_level:null},{level:18}),/Entry minimum unverified/);
+});
+test('route and key search shows safe guide text and distinguishes a community minimum from the host',async()=>{
+  const p=fixture();
+  p.state.catalogue.templates=[template('blackrock-depths-key',{name:'Blackrock Depths · Shadowforge Key',route_of:'blackrock-depths',access:'Key run <unsafe>',entry_note:'Check before the trip',minimum_level:10,minimum_level_status:'guide'})];
+  await p.emit('guild-member',member());await p.api.load();await p.search('BRD key');
+  assert.match(p.host.innerHTML,/Shadowforge Key/);assert.match(p.host.innerHTML,/community guide/);
+  assert.match(p.host.innerHTML,/&lt;unsafe&gt;/);assert.doesNotMatch(p.host.innerHTML,/<unsafe>/);
+  await p.choose('blackrock-depths-key');assert.equal(p.form.elements.minimum_level.value,'10');
+  assert.match(p.options.innerHTML,/Check before the trip/);
+});

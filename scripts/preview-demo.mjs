@@ -59,13 +59,13 @@ export function demoFixtures(){
   const names={brann:'Oakshield',liora:'Liora',orrin:'Quietfoot',pippa:'Cogworks',tamsin:'moss.and.moon',edda:'Edda',fenna:'RangerFenna',dorrin:'Ironhand'};
   const people=Object.entries(names).map(([owner,display_name])=>({key:('fictional-'+owner).padEnd(43,'_'),display_name,discord_linked:true,name_status:'observed',identity_source:'provider',own:owner==='tamsin',characters:members.filter(member=>owners.get(member.id)===owner).map(member=>({...member,is_main:!isAlt(member.id),is_alt:isAlt(member.id),association:'provider',own:owner==='tamsin',title:member.id===105?'Keeper of the herb garden':'',biography:member.id===105?'A healer, a collector of herbs, and an enthusiastic believer in bringing snacks.':'',looking_for:member.id===105?'Relaxed dungeon parties and crafting friends.':''}))}));
   const starts=new Date();starts.setUTCDate(starts.getUTCDate()+1);starts.setUTCHours(21,0,0,0);
-  const event={id:'demo-deadmines',title:'An evening in the Deadmines',kind:'Dungeon',status:'open',starts_at:starts.toISOString(),duration_minutes:120,capacity:5,location:'Moonbrook, Westfall',description:'A relaxed run, a few quests, and good company. New adventurers welcome.',host_name:'Brann Oakshield',character_id:101,own:false,
+  const event={id:'demo-deadmines',template_guidance:EVENT_CATALOGUE.templates.find(t=>t.id==='deadmines'),title:'An evening in the Deadmines',kind:'Dungeon',status:'open',starts_at:starts.toISOString(),duration_minutes:120,capacity:5,location:'Moonbrook, Westfall',description:'A relaxed run, a few quests, and good company. New adventurers welcome.',host_name:'Brann Oakshield',character_id:101,own:false,
     signups:[{character_id:101,character_name:'Brann Oakshield',role:'Tank',source:'web',own:false},{character_id:105,character_name:'Tamsin Hearthwood',role:'Healer',source:'web',own:true}],role_limits:{Tank:1,Healer:1,Damage:3},pending_reactions:[]};
   const events=[
-    {...event,id:'demo-ended',title:'An evening of fishing',kind:'Other',starts_at:new Date(Date.now()-3*3600000).toISOString(),
+    {...event,template_guidance:null,id:'demo-ended',title:'An evening of fishing',kind:'Other',starts_at:new Date(Date.now()-3*3600000).toISOString(),
       location:'Crystal Lake, Elwynn Forest',description:'An evening by the water.',role_limits:null,signups:[]},
     event,
-    {...event,id:'demo-cancelled',title:'A walk through Westfall',kind:'Roleplay',status:'cancelled',
+    {...event,template_guidance:null,id:'demo-cancelled',title:'A walk through Westfall',kind:'Roleplay',status:'cancelled',
       location:'Sentinel Hill, Westfall',description:'A quiet walk and a campfire.',role_limits:null,signups:[]}
   ];
   const requests=[

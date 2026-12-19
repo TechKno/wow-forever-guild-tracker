@@ -34,10 +34,11 @@ function normalizedTemplate(value,{snapshot=false}={}){
   const id=idValue(value.id),name=clean(value.name,100),kind=value.kind;
   if((!snapshot&&!id)||!name||!kinds.includes(kind)||!snapshot&&!['Dungeon','Raid'].includes(kind))throw new WebError('The event suggestion is unavailable',503);
   const capacity=integer(value.capacity,1,40,'The suggested group size is unavailable'),minimum=level(value.minimum_level),recommended=levelRange(value.recommended_level);
-  return {id,name,kind,capacity,role_limits:value.role_limits?validateEventRoleLimits(value.role_limits,capacity,kind):null,
+  return {id,name,kind,capacity,route_of:idValue(value.route_of),access:clean(value.access,400),entry_note:clean(value.entry_note,350),
+    role_limits:value.role_limits?validateEventRoleLimits(value.role_limits,capacity,kind):null,
     minimum_level:minimum,recommended_level:recommended,location:clean(value.location,100),duration_minutes:integer(value.duration_minutes??120,15,720,'The suggested duration is unavailable'),
     status:enumValue(value.status,['available','announced','unverified'],'unverified'),capacity_status:enumValue(value.capacity_status,['verified','group_finder','unverified'],'unverified'),
-    minimum_level_status:enumValue(value.minimum_level_status,snapshot?['verified','unverified','guide']:['verified','unverified'],'unverified'),
+    minimum_level_status:enumValue(value.minimum_level_status,['verified','unverified','guide'],'unverified'),
     recommended_level_status:enumValue(value.recommended_level_status,['verified','group_finder','guide','unverified'],'unverified'),role_status:'suggested',notes:clean(value.notes,1500),sources:sources(value.sources),
     ...(snapshot?{level_guide_source:enumValue(value.level_guide_source,['catalogue','member'],'catalogue'),minimum_level_source:enumValue(value.minimum_level_source,['catalogue','member'],'catalogue'),recommended_level_source:enumValue(value.recommended_level_source,['catalogue','member'],'catalogue'),catalogue_checked_at:typeof value.catalogue_checked_at==='string'&&Number.isFinite(Date.parse(value.catalogue_checked_at))?value.catalogue_checked_at:null}: {})};
 }
@@ -66,23 +67,34 @@ export function eventTemplateSettings(body,catalogue=EVENT_CATALOGUE){
   if(guidance){
     guidance={...guidance,capacity,role_limits:roleLimits,minimum_level:minimum,recommended_level:recommended};
     if(template&&capacity!==template.capacity)guidance.capacity_status='unverified';
-    if(minimumChanged){guidance.minimum_level_status='guide';guidance.minimum_level_source='member';guidance.level_guide_source='member';}
+    if(minimumChanged){guidance.entry_note='';guidance.minimum_level_status='guide';guidance.minimum_level_source='member';guidance.level_guide_source='member';}
     if(recommendedChanged){guidance.recommended_level_status='guide';guidance.recommended_level_source='member';guidance.level_guide_source='member';}
   }
   return {kind,capacity,role_limits:roleLimits,template_id:templateId,template_guidance:guidance};
 }
 export function eventTemplateGuidance(event){
-  try{const raw=typeof event?.template_json==='string'?JSON.parse(event.template_json):event?.template_guidance;if(!raw)return null;return normalizedTemplate(raw,{snapshot:true});}catch{return null;}
+  try{
+    const raw=typeof event?.template_json==='string'?JSON.parse(event.template_json):event?.template_guidance;
+    if(!raw)return null;
+    const guide=normalizedTemplate(raw,{snapshot:true});
+    // A saved pre-launch plan keeps its host's settings. Only the obsolete
+    // launch message and access notes need the current catalogue.
+    if(guide.status==='announced'&&guide.kind==='Raid'){
+      const live=EVENT_CATALOGUE.templates.find(t=>t.id===guide.id&&t.kind==='Raid'&&t.status==='available');
+      if(live)return {...guide,status:live.status,access:live.access,notes:live.notes,sources:live.sources};
+    }
+    return guide;
+  }catch{return null;}
 }
 export function eventGuideLines(event){
   const guide=eventTemplateGuidance(event);if(!guide)return [];
   const status=(value,minimum)=>{
     if(value==='verified')return minimum?'published entry requirement':'published level range';
     if(value==='group_finder')return 'Forever Group Finder';
-    if(value==='guide')return (minimum?guide.minimum_level_source:guide.recommended_level_source)==='member'?'host guide':'recommended guide';
+    if(value==='guide')return (minimum?guide.minimum_level_source:guide.recommended_level_source)==='member'?'host guide':minimum?(guide.kind==='Raid'?'raid guide':'community guide'):'recommended guide';
     return 'Forever requirement unverified';
   };
-  return [guide.status==='announced'?'Announced content · planning ahead; check availability before the run.':'',guide.minimum_level!==null?`Minimum level ${guide.minimum_level} · ${status(guide.minimum_level_status,true)}`:'Minimum entry level has not been verified.',
-    guide.recommended_level?`Recommended levels ${guide.recommended_level.min}–${guide.recommended_level.max} · ${status(guide.recommended_level_status,false)}`:'',
+  return [guide.access,guide.status==='announced'?'Announced content · planning ahead; check availability before the run.':'',guide.minimum_level!==null?`Minimum level ${guide.minimum_level} · ${status(guide.minimum_level_status,true)}`:'Minimum entry level has not been verified.',
+    guide.recommended_level?(guide.recommended_level.min===guide.recommended_level.max?`Recommended level ${guide.recommended_level.min}`:`Recommended levels ${guide.recommended_level.min}–${guide.recommended_level.max}`)+' · '+status(guide.recommended_level_status,false):'',
     guide.notes?guide.notes.slice(0,220):''].filter(Boolean);
 }

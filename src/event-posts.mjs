@@ -115,7 +115,7 @@ export function scheduledEventDescription(event, signups, announcement){
   const link=announcement||ORIGIN+'/guild#events';
   const footer='Guild sign-ups: '+link+'\nTracker event: '+event.id;
   const table=signupTable(event,signups,1000-footer.length-2);
-  const details=[event.description,...eventGuideLines(event)].filter(Boolean).map(line=>safe(line)).join('\n');
+  const details=[...eventGuideLines(event),event.description].filter(Boolean).map(line=>safe(line)).join('\n');
   const intro=details.slice(0,Math.max(0,1000-table.length-footer.length-4)).replace(/[\uD800-\uDBFF\\]$/,'').trimEnd();
   return [intro,table,footer].filter(Boolean).join('\n\n');
 }
@@ -185,7 +185,7 @@ export function eventAnnouncement(event,signups,pending=[],scheduled=null,guild=
   const footer=[scheduled?`Discord event: https://discord.com/events/${guild}/${scheduled}`:'',`Character choices and sign-ups: ${ORIGIN}/guild#events`,`Tracker event: ${event.id}`].filter(Boolean).join('\n');
   const tail=[...lines.filter(Boolean),footer].join('\n');
   const budget=2000-heading.length-tail.length-4;
-  const details=[event.description,...eventGuideLines(event)].filter(Boolean).map(line=>discordField(line,150)).join('\n');
+  const details=[...eventGuideLines(event),event.description].filter(Boolean).map(line=>discordField(line,150)).join('\n');
   const table=signupTable(event,signups,budget-Math.min(details.length,360));
   const intro=details.slice(0,Math.max(0,budget-table.length-2)).replace(/[\uD800-\uDBFF\\]$/,'').trimEnd();
   return [heading,table,intro,tail].filter(Boolean).join('\n\n');
