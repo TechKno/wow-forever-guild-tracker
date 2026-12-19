@@ -86,5 +86,71 @@
     });
     review();dialog.showModal();
   }
-  window.GuildEventEditor={open};
+  const offered=entry=>entry.roles?.length?entry.roles:[entry.role];
+  const playerData=({character_id,role,updated_at})=>({character_id,role,updated_at});
+  function changeRole(event,id,save){
+    const player=event.signups?.find(s=>s.character_id===Number(id));
+    if(!event.can_edit||!player?.character_name||visible?.open)return;
+    const roles=['Dungeon','Raid'].includes(event.kind)?['Tank','Healer','Damage']:event.kind==='Roleplay'?['Roleplay','Social']:['Tank','Healer','Damage','Roleplay','Social'];
+    const limits=event.role_limits;
+    const queue=role=>event.waitlist?.some(q=>offered(q).includes(role));
+    const inRole=role=>event.signups.filter(s=>s.role===role);
+    const full=role=>Boolean(limits&&(inRole(role).length>=limits[role]||queue(role)));
+    const options=roles.filter(r=>r!==player.role&&(!limits||limits[r]>0));
+    const dialog=document.createElement('dialog');
+    dialog.className='event-editor role-editor';dialog.setAttribute('aria-labelledby','assign-heading');
+    dialog.innerHTML=`<form>
+      <header><div><span class="eyebrow gold">${esc(event.title)}</span><h2 id="assign-heading">Change role</h2></div>
+      <button type="button" data-dismiss class="button" aria-label="Close">×</button></header>
+      <div class="edit-body">
+        <div class="assigned-player"><strong>${esc(player.character_name)}</strong><span>Currently ${esc(player.role)}</span></div>
+        <fieldset><legend>New role</legend><div class="assignment-options">
+        ${options.map(r=>`<label><input name="role" type="radio" required value="${r}" ${full(r)&&!inRole(r).some(s=>s.character_name)?'disabled':''}>
+          <span>${r}<small>${full(r)?'Swap required':'Available'}${offered(player).includes(r)?' · Offered':''}</small></span></label>`).join('')||
+          '<p>There are no other enabled roles. Edit the event’s role limits first.</p>'}
+        </div></fieldset>
+        <label data-partner hidden>Swap with<select name="partner" disabled></select></label>
+        <div aria-live="polite"><p data-preview></p><p class="assignment-warning" data-warning></p></div>
+        <p>This changes this event only. Saved character roles and sign-up choices stay the same.</p>
+      </div>
+      <div class="edit-footer"><p role="alert"></p><div><button type="button" data-dismiss class="button">Cancel</button>
+        <button class="button primary" type="submit" disabled>Save role</button></div></div></form>`;
+    visible=dialog;document.body.append(dialog);
+    const form=dialog.querySelector('form'),partner=form.elements.partner,submit=form.querySelector('[type=submit]');
+    const error=form.querySelector('[role=alert]'),preview=form.querySelector('[data-preview]'),warning=form.querySelector('[data-warning]');
+    let saving=false;
+    function review(list=false){
+      const role=form.elements.role?.value;if(!role)return;
+      const swap=full(role);
+      partner.disabled=!swap;partner.required=swap;partner.parentElement.hidden=!swap;
+      if(list){
+        const choices=inRole(role).filter(s=>s.character_name).sort((a,b)=>Number(offered(b).includes(player.role))-Number(offered(a).includes(player.role)));
+        partner.replaceChildren(new Option('Choose a player…',''),...choices.map(s=>new Option(s.character_name,String(s.character_id))));
+        partner.value='';
+      }
+      const other=swap&&inRole(role).find(s=>s.character_id===Number(partner.value));
+      const cautions=[];
+      if(!offered(player).includes(role))cautions.push(player.character_name+' didn’t offer '+role+'.');
+      if(other&&!offered(other).includes(player.role))cautions.push(other.character_name+' didn’t offer '+player.role+'.');
+      preview.textContent=swap?(other?`${player.character_name} → ${role} · ${other.character_name} → ${player.role}`:
+        'Choose someone to take the other role. Both players keep their places.'):
+        `${player.character_name} moves from ${player.role} to ${role}.`+(limits&&queue(player.role)?' The next eligible player on the waiting list can take the opening.':'');
+      warning.textContent=cautions.length?cautions.join(' ')+' Check with them before saving.':'';
+      submit.textContent=swap?'Swap roles':'Save role';submit.disabled=saving||Boolean(swap&&!other);
+      return {action:'assign_role',edit_version:event.edit_version,player:playerData(player),role,swap:other?playerData(other):null};
+    }
+    form.addEventListener('change',e=>{error.textContent='';review(e.target.name==='role');});
+    for(const close of form.querySelectorAll('[data-dismiss]'))close.addEventListener('click',()=>dialog.close());
+    dialog.addEventListener('close',()=>{if(visible===dialog)visible=null;dialog.remove();},{once:true});
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();if(saving||submit.disabled)return;
+      const data=review();if(!data||submit.disabled)return;
+      saving=true;submit.disabled=true;submit.textContent='Saving…';error.textContent='';
+      try{await save(data);dialog.close();}
+      catch(err){error.textContent=err.message||'Unable to change this role.';}
+      finally{saving=false;review();}
+    });
+    dialog.showModal();
+  }
+  window.GuildEventEditor={open,changeRole};
 })();

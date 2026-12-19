@@ -35,3 +35,24 @@ dialog.event-editor{padding:0;width:min(620px,calc(100vw - 24px));max-width:100%
 .event-card .role-tip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:0}
 .event-card .role-tip a{color:var(--theme-gold,#704019);text-decoration:underline}
 .event-card .role-tip strong{color:var(--theme-green,#2f6135);margin-inline-end:5px}
+
+.event-attendees .attendee-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-inline-start:auto}
+.event-attendees li:has(.change-role){align-items:center}
+.event-attendees .change-role{min-height:40px;white-space:normal;padding:7px 12px}
+.event-attendees .role-assignment{display:block;color:var(--theme-muted,#674428);font-size:.82rem}
+dialog.role-editor{width:min(510px,calc(100vw - 24px))}
+.role-editor .assigned-player{display:flex;align-items:baseline;gap:5px 12px;flex-wrap:wrap;justify-content:space-between;overflow-wrap:anywhere}
+.role-editor .assigned-player strong{font:700 1.2rem Georgia,serif}
+.role-editor .assigned-player span,.role-editor .assignment-options small{font-size:.85rem;color:var(--theme-muted,#65503c)}
+.role-editor .assignment-options{display:grid;gap:9px}
+.role-editor .assignment-options label{display:flex;align-items:center;gap:12px;cursor:pointer;padding:10px 12px;border-radius:9px;border:1px solid var(--theme-border,#ceb17d)}
+.role-editor .assignment-options input{width:18px;height:18px;accent-color:var(--theme-green,#45643b);flex:none;margin:0}
+.role-editor .assignment-options small{display:block;font-weight:400;margin-top:3px}
+.role-editor .assignment-options label:has(:checked){background:var(--theme-green-surface,#edf1df);border-color:var(--theme-green,#486435)}
+.role-editor .assignment-options label:has(:disabled){opacity:.65;cursor:default}
+dialog.role-editor [data-partner]{width:100%;max-width:none;grid-template-columns:minmax(0,1fr)}
+dialog.role-editor select[name=partner]{width:100%;max-width:none;min-width:0;box-sizing:border-box;text-overflow:ellipsis;height:44px;color:inherit;background:var(--theme-raised,#fffaf1);border:1px solid var(--theme-strong-border,#b5976d);border-radius:8px;padding:8px;font-size:1rem}
+.role-editor p:empty,.role-editor [aria-live]:has(p:empty+p:empty){display:none}
+.role-editor [data-preview]{font-weight:600;color:var(--theme-ink,#3f2b17);overflow-wrap:anywhere}
+.role-editor .assignment-warning{padding:9px 12px;border-inline-start:3px solid var(--theme-gold,#96642e);background:var(--theme-raised,#faefd5);color:var(--theme-ink,#402b12);overflow-wrap:anywhere}
+@media(max-width:540px){.event-attendees .attendee-actions{flex-basis:100%;justify-content:space-between}.event-attendees .change-role{min-height:44px}}

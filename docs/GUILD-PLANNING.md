@@ -22,6 +22,10 @@ The Discord announcement and scheduled event show waiting names, roles and queue
 
 The organiser, site administrators and designated event editors can use **Edit event** on active cards. They can change the title, meeting place, details, date, time, duration, places, role limits and level guidance. The host and event type stay fixed, as does the start time of an event already underway. Cancellation remains with the organiser. Saved changes update the existing Discord records on the normal sync.
 
+Under **Confirmed sign-ups**, use **Change role** to move a player into an open role. If that role is full, select another confirmed player to **Swap roles** with. Both updates are saved together. The editor flags roles the player didn’t offer. Check with the player first. Their original choices, character profile and sign-up source are preserved. The new assignment applies only to that event.
+
+A move can open a place for the next eligible player on the waiting list. A swap keeps the same number of players in each role. Existing Discord reactions don’t undo the change. The player can still change their own sign-up or withdraw as usual.
+
 To designate an editor without granting administrative access, an operator can insert the verified internal account key into `event_editors(user_id)` through their private database console. Confirm the account belongs to the intended member. Delete that row to revoke the extra permission. A Discord display name or guild rank grants no editing rights. Current membership is checked for every edit.
 
 **Suggested players** uses saved roles and level guidance to match players to open places on dungeons and raids with role limits. It considers mains and alts together and skips matching players who are already confirmed, waiting or booked at the same time. The personal suggestion beside character selection uses the saved primary role first and then looks at alternatives. Choosing a suggestion only fills in the form. No message or automatic sign-up is sent.
@@ -46,4 +50,4 @@ The Guild Gazette opens from the noticeboard or the Weekly newspaper menu. Each 
 
 ## Upgrade
 
-Use the existing [Cloudflare](CLOUDFLARE.md) or [self-hosting](SELF-HOSTING.md) migration process. Apply migrations 0031–0037 before serving the updated Worker or running scheduled tasks. The numbering gap is intentional. No new secrets, bot permissions, external writers or scheduled jobs are required. Run the usual release checks and test sign-in, a poll, a full role and a contribution in a separate test guild before using real events.
+Use the existing [Cloudflare](CLOUDFLARE.md) or [self-hosting](SELF-HOSTING.md) migration process. Apply migrations 0031–0038 before serving the updated Worker or running scheduled tasks. The numbering gap is intentional. No new secrets, bot permissions, external writers or scheduled jobs are required. Run the usual release checks and test sign-in, a poll, a full role and a contribution in a separate test guild before using real events.

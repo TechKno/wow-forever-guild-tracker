@@ -1100,3 +1100,113 @@ test('a matched Discord signup adds roles once and unchanged reactions respect a
     await pollEvent(f,e);assert.equal(role().primary_role,null);assert.equal(role().healer,0);assert.equal(role().damage,0);
   });
 });
+
+async function assignmentBoard(){
+  const f=await fixture(),e=await createEvent(f),path='/api/hall/events/'+e.id;
+  const post=(user,data,opts)=>worker.fetch(user.request(path,data,opts),f.env);
+  const join=async(actor,character_id,roles,action='join')=>{
+    const response=await post(actor,{action,character_id,roles,note:'Personal note'});
+    assert.equal(response.status,200,await response.text());
+  };
+  const read=async()=> (await (await worker.fetch(f.a.request('/api/hall'),f.env)).json()).events.find(ev=>ev.id===e.id);
+  const request=async(id,role,other)=>{
+    const plan=await read();
+    const entry=cid=>{
+      const {character_id,role,updated_at}=plan.signups.find(s=>s.character_id===cid);
+      return {character_id,role,updated_at};
+    };
+    return {action:'assign_role',edit_version:plan.edit_version,player:entry(id),role,swap:other?entry(other):null};
+  };
+  const profile=id=>f.DB.raw.prepare('SELECT * FROM character_role_preferences WHERE character_id=?').get(id);
+  return {...f,e,read,post,join,request,profile};
+}
+
+test('only an active event organiser, verified editor or site admin may move a player',async()=>{
+  const {a,b,c,DB,env,e,join,post,request,read,profile}=await assignmentBoard();
+  await join(b,102,['Damage']);
+  const change=await request(102,'Tank'),before=profile(102);
+  assert.equal((await post(c,change)).status,403);
+  assert.equal((await post(a,change,{csrf:'wrong'})).status,403);
+  assert.equal((await post(a,{...change,role:'Social'})).status,400);
+  assert.equal((await post(a,{...change,role:'Damage'})).status,400);
+  assert.equal((await post(a,{...change,edit_version:9})).status,409);
+  const response=await post(a,change);
+  assert.equal(response.status,200,await response.text());
+  const [row]=(await read()).signups;
+  assert.equal(row.role,'Tank');assert.equal(row.assigned_by_editor,1);assert.equal(row.character_id,102);
+  assert.equal(row.note,'Personal note');assert.equal(row.source,'web');assert.deepEqual(row.roles,['Damage']);
+  assert.deepEqual(profile(102),before);
+  assert.equal((await post(a,change)).status,409);
+  DB.raw.prepare('INSERT INTO event_editors(user_id) VALUES(?)').run(c.id);
+  assert.equal((await post(c,await request(102,'Healer'))).status,200);
+  DB.raw.exec('DELETE FROM event_editors');
+  assert.equal((await post(c,await request(102,'Damage'))).status,403);
+  env.ADMIN_USER_IDS=c.id;
+  assert.equal((await post(c,await request(102,'Damage'))).status,200);
+  assert.deepEqual(profile(102),before);
+  await join(b,102,['Healer','Damage']);
+  assert.equal((await read()).signups[0].assigned_by_editor,0);
+  assert.equal(profile(102).healer,1);
+  const stale=await request(102,'Tank');
+  DB.raw.prepare("UPDATE events SET starts_at='2001-01-01T00:00:00.000Z' WHERE id=?").run(e.id);
+  assert.equal((await post(a,stale)).status,409);
+});
+
+test('a full role requires a two-player swap and stale requests cannot move either player',async()=>{
+  const {a,b,c,DB,join,post,request,read,profile}=await assignmentBoard();
+  await join(a,101,['Tank','Healer']);await join(b,102,['Healer']);await join(c,103,['Tank'],'waitlist');
+  const original=[profile(101),profile(102)];
+  const swap=await request(101,'Healer',102);
+  assert.equal((await post(a,await request(101,'Healer'))).status,409);
+  assert.equal((await post(a,{...swap,swap:{...swap.swap,updated_at:'outdated'}})).status,409);
+  assert.equal((await post(a,{...swap,swap:{...swap.swap,character_id:103}})).status,409);
+  assert.equal((await post(a,{...swap,swap:swap.player})).status,400);
+  const roles=async()=>Object.fromEntries((await read()).signups.map(s=>[s.character_id,s.role]));
+  assert.deepEqual(await roles(),{101:'Tank',102:'Healer'});
+  const result=await post(a,swap);assert.equal(result.status,200,await result.text());
+  assert.deepEqual(await roles(),{101:'Healer',102:'Tank'});
+  assert.deepEqual([profile(101),profile(102)],original);
+  assert.equal((await read()).waitlist.length,1);
+  assert.equal((await post(a,swap)).status,409);
+  assert.equal((await post(a,await request(102,'Damage'))).status,200);
+  assert.deepEqual(await roles(),{101:'Healer',102:'Damage',103:'Tank'});
+  assert.equal((await read()).waitlist.length,0);
+  assert.equal(profile(103).primary_role,'Tank');
+  DB.raw.prepare('DELETE FROM membership WHERE character_id=103').run();
+  assert.equal((await post(a,await request(103,'Damage'))).status,409);
+});
+
+test('an editor cannot bypass a queued vacancy and a reassignment never restores cleared profile choices',async()=>{
+  const {a,b,c,DB,env,join,post,request,read,profile}=await assignmentBoard();
+  await join(a,101,['Tank']);await join(b,102,['Damage']);await join(c,103,['Tank'],'waitlist');
+  const move=await request(102,'Tank');
+  DB.raw.exec("DELETE FROM event_signups WHERE role='Tank'");
+  assert.equal((await post(a,move)).status,409);
+  await worker.fetch(b.request('/api/hall/roles',{character_id:102,preferred_roles:[],primary_role:null}),env);
+  assert.equal(profile(102).primary_role,null);
+  DB.raw.exec('UPDATE event_signups SET roles_json=NULL');
+  await worker.fetch(b.request('/api/hall/roles',{character_id:102,preferred_roles:[],primary_role:null}),env);
+  assert.equal((await post(a,await request(102,'Healer'))).status,200);
+  assert.equal(profile(102).primary_role,null);
+  assert.deepEqual((await read()).signups.find(s=>s.character_id===102).roles,['Damage']);
+});
+
+test('a Discord sign-up keeps its reassignment across polls and can still withdraw by reaction',async()=>{
+  const {a,b,DB,env,e,post,request,profile,read}=await assignmentBoard();
+  await link(DB,b.id,discordMembers.b,0,0);
+  await withEventDiscord({Damage:[{id:discordMembers.b}]},async state=>{
+    await flushDiscord(env);await pollEvent({DB,env},e);await syncOneScheduledEvent(env);
+    const before=profile(102);
+    const result=await post(a,await request(102,'Healer'));assert.equal(result.status,200,await result.text());
+    await flushDiscord(env);await pollEvent({DB,env},e);await syncOneScheduledEvent(env);
+    for(const text of [state.message.content,state.scheduled[0].description]){
+      assert.match(text,/Healer\s+1\/1\s+0\s+Bob Example \(also Damage\)/);
+      assert.match(text,/Damage\s+0\/3\s+3/);
+      assert.match(text,/Confirmed: 1\/5/);
+    }
+    assert.deepEqual(profile(102),before);
+    assert.equal((await read()).signups[0].source,'discord');
+    state.snapshot={};await pollEvent({DB,env},e);
+    assert.equal((await read()).signups.length,0);
+  });
+});

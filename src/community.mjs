@@ -1,9 +1,9 @@
-import {editsAllEvents,editEvent} from './event-edit.mjs';
+import {editsAllEvents,editEvent,assignEventRole} from './event-edit.mjs';
 import {resolvePoll,pollEventStatement} from './availability.mjs';
 import {GUILD} from './config.mjs';
 import {currentUser,requireMember,requireWrite,bodyJSON,ownCharacter,WebError,stamp} from './auth.mjs';
 import {discordView,requestNotifications,outboxStatement,discordReady,discordConfig} from './discord.mjs';
-import {signupStatement,savedRoles,roleLimits,eventTargetStatement,eventCleanupStatement,eventInactive} from './events.mjs';
+import {signupStatement,savedRoles,eventRoles,roleLimits,eventTargetStatement,eventCleanupStatement,eventInactive} from './events.mjs';
 import {advanceWaitlists,enqueue,waitingMembers,withdraw} from './waitlist.mjs';
 import {chosenCrafters} from './crafters.mjs';
 import {materialPlan,knownRecipes} from './materials.mjs';
@@ -186,6 +186,11 @@ export async function mutateHall(request,env){
   const eventMatch=path.match(/^\/api\/hall\/events\/([a-f0-9-]{36})$/);
   if(eventMatch){
     const event=await env.DB.prepare('SELECT * FROM events WHERE id=?').bind(eventMatch[1]).first();if(!event)throw new WebError('Event not found',404);
+    if(body.action==='assign_role'){
+      const result=await assignEventRole(env,user,event,body);
+      if(!body.swap)await advanceWaitlists(env,event.id);
+      return result;
+    }
     if(body.action==='edit'){
       const result=await editEvent(env,user,event,body);
       if(result.edit_version!==event.edit_version)await advanceWaitlists(env,event.id);
@@ -207,7 +212,7 @@ export async function mutateHall(request,env){
       return {message:'Your sign-up was removed'};
     }
     if(!['join','waitlist'].includes(body.action))throw new WebError('Choose a valid action');
-    const allowed=['Dungeon','Raid'].includes(event.kind)?['Tank','Healer','Damage']:event.kind==='Roleplay'?['Roleplay','Social']:['Tank','Healer','Damage','Roleplay','Social'];
+    const allowed=eventRoles(event.kind);
     const char=ownCharacter(user,body.character_id),note=text(body.note||'',200);
     const roles=Object.hasOwn(body,'roles')?body.roles:[body.role];
     if(!Array.isArray(roles)||!roles.length||roles.length>allowed.length||new Set(roles).size!==roles.length)throw new WebError('Choose one or more different roles.');
@@ -219,8 +224,8 @@ export async function mutateHall(request,env){
       if(!await enqueue(env,event,user.id,char.id,roles))throw new WebError('Choose a full role with a waiting list. You can hold one confirmed or waiting place per event.',409);
       return {message:'You joined the waiting list. Your place will be confirmed automatically when available.'};
     }
-    const previous=await env.DB.prepare('SELECT character_id,role,note,source,roles_json FROM event_signups WHERE event_id=? AND user_id=?').bind(event.id,user.id).first();
-    if(previous?.source==='web'&&previous.character_id===char.id&&previous.role===roles[0]&&JSON.stringify(savedRoles(previous))===JSON.stringify(roles)&&previous.note===note)return {message:'Your event sign-up is already saved.'};
+    const previous=await env.DB.prepare('SELECT character_id,role,note,source,roles_json,assigned_by_editor FROM event_signups WHERE event_id=? AND user_id=?').bind(event.id,user.id).first();
+    if(previous?.source==='web'&&!previous.assigned_by_editor&&previous.character_id===char.id&&previous.role===roles[0]&&JSON.stringify(savedRoles(previous))===JSON.stringify(roles)&&previous.note===note)return {message:'Your event sign-up is already saved.'};
     const statements=[signupStatement(env,event,user.id,char.id,roles,note,'web'),env.DB.prepare("UPDATE discord_event_reactions SET handled=1,result='confirmed' WHERE event_id=? AND user_id=? AND EXISTS(SELECT 1 FROM event_signups WHERE event_id=? AND user_id=? AND character_id=? AND roles_json=? AND source='web')").bind(event.id,user.id,event.id,user.id,char.id,JSON.stringify(roles))],config=await discordConfig(env);
     if(config.events_channel_id&&await discordReady(env))statements.push(outboxStatement(env,'event-post:'+event.id+':join:'+crypto.randomUUID(),'event_post',event.id,null,{}));
     const [result]=await env.DB.batch(statements);

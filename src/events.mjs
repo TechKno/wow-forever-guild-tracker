@@ -11,9 +11,14 @@ export function eventCleanupStatement(env,id){
     ON CONFLICT(id) DO UPDATE SET status='pending',next_at=0,last_error=NULL WHERE discord_outbox.status IN ('sent','skipped','failed')`)
     .bind('event-cleanup:'+id,id,new Date().toISOString());
 }
+export function eventRoles(kind){
+  if(['Dungeon','Raid'].includes(kind))return ['Tank','Healer','Damage'];
+  if(kind==='Roleplay')return ['Roleplay','Social'];
+  return ['Tank','Healer','Damage','Roleplay','Social'];
+}
 export function savedRoles(row){
   const list=row.roles_json?JSON.parse(row.roles_json):null;
-  return Array.isArray(list)&&list.includes(row.role)?list:[row.role];
+  return Array.isArray(list)&&list.length?list:[row.role];
 }
 export function signupStatement(env,event,userId,characterId,role,note='',source='web'){
   const roles=JSON.stringify(Array.isArray(role)?role:[role]);
@@ -30,7 +35,7 @@ export function signupStatement(env,event,userId,characterId,role,note='',source
       OR EXISTS(SELECT 1 FROM event_signups s WHERE s.event_id=e.id AND s.user_id=? AND (e.role_limits_json IS NULL OR s.role=j.value)))
     ORDER BY j.key LIMIT 1
     ON CONFLICT(event_id,user_id) DO UPDATE SET character_id=excluded.character_id,role=excluded.role,note=excluded.note,
-      updated_at=excluded.updated_at,source=excluded.source,roles_json=excluded.roles_json`)
+      updated_at=excluded.updated_at,source=excluded.source,roles_json=excluded.roles_json,assigned_by_editor=0`)
     .bind(userId,characterId,note,new Date().toISOString(),source,roles,roles,event.id,
       userId,characterId,source,userId,characterId,characterId,userId,userId,userId,userId);
 }

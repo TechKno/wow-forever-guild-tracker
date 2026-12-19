@@ -18,7 +18,7 @@
         <span><span aria-hidden="true">${icons[role]}</span> ${esc(role)}${limits?' ('+used+'/'+cap+')':''}${status?' · '+status:''}</span></label>`;
     }).join('');
     return `<fieldset class="signup-roles" data-event-choices="${esc(event.id)}" data-state="${mine?'confirmed':waiting?'waiting':'new'}">
-      <legend>Which roles can you play?</legend><div class="signup-role-options">${options}</div>
+      <legend>Which roles can you play?</legend>${mine?.assigned_by_editor?'<p class="current-assignment">Assigned to '+esc(mine.role)+' for this event. Updating your sign-up will try your choices again.</p>':''}<div class="signup-role-options">${options}</div>
       <label class="signup-priority" hidden>Preferred role<select data-role-primary aria-label="Preferred role for ${esc(event.title)}"></select></label>
       <p class="subtle" aria-live="polite"></p>${roles.includes('Tank')?'<small class="role-save-tip">Confirmed combat roles are added to this character’s profile. You can edit them in Members &amp; alts.</small>':''}</fieldset>
       <button type="button" class="button primary" data-event="${esc(event.id)}" data-action="join" data-signup-default disabled>${mine?'Update sign-up':'Join event'}</button>`;
@@ -52,7 +52,7 @@
     button.disabled=!first&&!queue;
     button.dataset.action=queue?'waitlist':'join';
     button.textContent=state==='confirmed'?'Update sign-up':queue?'Join waiting list':'Join event';
-    box.querySelector('p').textContent=!ordered.length?'Tick all the roles you can cover. You take one place.':
+    box.querySelector('p[aria-live]').textContent=!ordered.length?'Tick all the roles you can cover. You take one place.':
       first?'Your spot would be '+first.value+'.'+(chosen.length>1?' Other choices show where you can cover.':''):
       state==='confirmed'?'Those roles are full. Keep your confirmed role ticked to offer cover.':
       state==='waiting'?'You’re already waiting. Leave the list before changing to other full roles.':
